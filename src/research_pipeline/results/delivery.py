@@ -58,17 +58,27 @@ class ResultComparison:
         }
 
 
-def load_result_context(
-    result: str | Path, *, result_store: str | Path | None = None,
-    additional_table_ids: tuple[str, ...] = (),
-) -> ResultContext:
-    """只打开指标和调用方实际选择的表，不扫描其他研究载荷。"""
+def _locate_result(result: str | Path, result_store: str | Path | None) -> tuple[Path, ResultStore]:
     directory = Path(result).resolve()
     if directory.is_file():
         if directory.name != "result.json":
             raise ResultContractError("Result 路径必须指向结果目录或 result.json")
         directory = directory.parent
-    store = ResultStore(result_store if result_store is not None else directory.parents[2], create=False)
+    return directory, ResultStore(result_store if result_store is not None else directory.parents[2], create=False)
+
+
+def inspect_result_bundle(result: str | Path, *, result_store: str | Path | None = None):
+    """只读正式控制文件，供消费者选择要验证的表。"""
+    directory, store = _locate_result(result, result_store)
+    return store.inspect_directory(directory)
+
+
+def load_result_context(
+    result: str | Path, *, result_store: str | Path | None = None,
+    additional_table_ids: tuple[str, ...] = (),
+) -> ResultContext:
+    """只打开指标和调用方实际选择的表，不扫描其他研究载荷。"""
+    directory, store = _locate_result(result, result_store)
     snapshot = store.open_snapshot(directory, metric_context_tables=additional_table_ids, verify_all_files=False)
     bundle = snapshot.bundle
     limitations = tuple(sorted(set(bundle.run.limitations) | {

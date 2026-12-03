@@ -34,6 +34,7 @@ from .transforms import TransformDescriptor, validate_transform_manifest
 
 
 LOCK_FORMAT_VERSION = "catalog-lock-v2"
+CATALOG_SUBSET_HASH_VERSION = "catalog-subset-hash-v1"
 LEGACY_LOCK_FORMAT_VERSION = "catalog-lock-v1"
 COMPILER_VERSION = "catalog-compiler-v2"
 LEGACY_COMPILER_VERSION = "catalog-compiler-v1"
@@ -511,23 +512,63 @@ class CompiledCatalog:
         _LOADED_CATALOG_CACHE[cache_key] = compiled
         return compiled
 
-    @classmethod
-    def load_default(cls) -> "CompiledCatalog":
-        """加载宿主额外提供的默认锁；公开发行包不附带数据源 Catalog。"""
-
-        root = resources.files("research_pipeline.catalog").joinpath("default_lock")
-        try:
-            with resources.as_file(root.joinpath("CURRENT")) as pointer:
-                return cls.load(pointer.parent)
-        except FileNotFoundError as exc:
-            raise CatalogReferenceError(
-                "公开发行包不附带默认 Catalog Lock；请使用 "
-                "CompiledCatalog.load(<Catalog-Lock目录>)"
-            ) from exc
-
     @property
     def catalog_hash(self) -> str:
         return str(self.payload["catalog_hash"])
+
+    def subset_hash(
+        self,
+        dataset_ids: Iterable[str],
+        *,
+        source_profile: str | None = None,
+        environment: str | None = None,
+    ) -> str:
+        """计算所选数据集及其字段、物理绑定、策略与转换的契约哈希。"""
+        selected_ids = sorted(set(map(str, dataset_ids)))
+        if not selected_ids:
+            raise CatalogReferenceError("subset_hash 必须至少指定一个 dataset_id")
+        missing = [item for item in selected_ids if item not in self.datasets]
+        if missing:
+            raise CatalogReferenceError(f"subset_hash 包含未知 dataset: {missing}")
+
+        selected = set(selected_ids)
+        datasets = [dict(self.datasets[dataset_id]) for dataset_id in selected_ids]
+        field_ids = {field_id for dataset in datasets for field_id in dataset["fields"]}
+        fields = [dict(self.require_field(field_id)) for field_id in sorted(field_ids)]
+        bindings = [dict(binding) for binding in sorted(self.bindings.values(), key=lambda b: b["binding_id"])
+                    if binding["dataset_id"] in selected
+                    and (source_profile is None or binding["source_profile"] == source_profile)
+                    and (environment is None or binding["environment"] == environment)]
+
+        policy_ids = set()
+        for records, keys in ((datasets, ("available_time_policy", "revision_policy_id")),
+                              (fields, ("availability_policy",)), (bindings, ("drift_policy_id",))):
+            for record in records:
+                policy_ids.update(record.get(key) for key in keys)
+                policy_ids.update(record.get("policy_ids", ()))
+        transform_ids = {field.get("transform_id") for field in fields}
+        transform_ids.update(entry.get("transform_id") for binding in bindings
+                             for entry in binding["column_bindings"].values())
+
+        def referenced(records, ids, kind):
+            keys = sorted(filter(None, ids))
+            missing = [key for key in keys if key not in records]
+            if missing:
+                raise CatalogReferenceError(f"subset_hash 引用未知 {kind}: {missing}")
+            return [dict(records[key]) for key in keys]
+
+        return typed_canonical_hash({
+            "contract_version": CATALOG_SUBSET_HASH_VERSION,
+            "lock_format_version": str(self.payload["lock_format_version"]),
+            "source_profile": source_profile,
+            "environment": environment,
+            "dataset_ids": selected_ids,
+            "datasets": datasets,
+            "fields": fields,
+            "bindings": bindings,
+            "policies": referenced(self.policies, policy_ids, "policy"),
+            "transforms": referenced(self.transforms, transform_ids, "transform"),
+        })
 
     def require_field(self, field_id: str) -> MappingProxyType:
         try:

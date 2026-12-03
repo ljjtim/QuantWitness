@@ -1,0 +1,503 @@
+bundle_version: catalog-bundle-v1
+coverage_slots:
+  - {"slot_id": "synthetic_public_test_slot", "decision": "approved", "target_ids": ["cn_corporate_action.events", "cn_equity.daily_bar", "cn_equity.minute_bar", "cn_equity.minute_bar.post_adjusted", "cn_equity.minute_bar.pre_adjusted", "cn_equity.session_open_state", "cn_etf.corporate_action", "cn_etf.daily_bar", "cn_finance.profit_forecast_event", "cn_fund.minute_bar", "cn_futures.daily_bar", "cn_futures.minute_bar", "cn_futures.multiplier", "cn_futures.session_open_state", "cn_futures.settlement", "cn_futures.tick_rule", "cn_index.minute_bar", "cn_instrument.master", "cn_market.trading_sessions", "cn_universe.st_status", "factor.alpha101.daily", "factor.custom.daily"]}
+policies:
+  - {"policy_id": "available.current_snapshot.business_effective.v1", "policy_type": "availability", "rules": {"available_after": "business_effective_date", "historical_publication_claim": "none", "snapshot_semantics": "current_source_snapshot", "claim_ceiling": "research_observation"}}
+  - {"policy_id": "available.daily.v1", "policy_type": "availability", "rules": {"available_after": "next_session_open"}}
+  - {"policy_id": "available.equity.session-open.v1", "policy_type": "availability", "contract_version": "catalog-contract-v2", "rules": {"available_after": "session_open", "available_time_field": "fld_equity_open_state_date", "timezone": "Asia/Shanghai", "snapshot_semantics": "current_source_revision", "historical_publication_claim": "none", "claim_ceiling": "research_observation"}}
+  - {"policy_id": "available.etf.corporate_action.v1", "policy_version": 3, "policy_type": "availability", "rules": {"available_after": "next_session_open_after_publication_date", "available_time_field": "fld_etf_ca_pub_date", "source_added_time_field": "fld_etf_ca_add_time", "date_granularity": "day", "same_day_use": "reject", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.futures.daily.next-session.v1", "policy_type": "availability", "rules": {"available_after": "next_session_open_after_1700", "available_time_field": "fld_futures_daily_date", "same_session_signal_use": "reject", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.futures.multiplier.interval.v1", "policy_type": "availability", "rules": {"available_after": "effective_date", "available_time_field": "fld_futures_multiplier_effective", "effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "interval_endpoints": "inclusive", "overlap": "reject", "missing": "reject", "default_multiplier": "reject"}}
+  - {"policy_id": "available.futures.open.v1", "policy_type": "availability", "rules": {"available_after": "session_open", "available_time_field": "fld_futures_open_date", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.futures.settlement.next-session.v1", "policy_type": "availability", "rules": {"available_after": "next_session_open_after_1700", "available_time_field": "fld_futures_settlement_date", "same_session_signal_use": "reject", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.futures.tick.interval.v1", "policy_version": 2, "policy_type": "availability", "rules": {"available_after": "source_available_at", "available_time_field": "fld_futures_tick_available_at", "effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "overlap": "reject", "missing": "reject", "derived_default": "reject", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.minute.completed_bar.v1", "policy_type": "availability", "rules": {"market_visible_after": "completed_bar_end", "source_delivery": "historical_batch", "same_day_realtime": false, "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.profit_forecast.next_session_open.v1", "policy_version": 2, "policy_type": "availability", "rules": {"available_after": "next_session_open_following_publication_date", "available_time_field": "fld_profit_forecast_pub_date", "publication_time_granularity": "date", "same_publication_day_use": "reject", "timezone": "Asia/Shanghai"}}
+  - {"policy_id": "available.stock.corporate_action.v1", "policy_version": 4, "policy_type": "availability", "contract_version": "catalog-contract-v2", "rules": {"available_after": "next_session_open_after_implementation_publication", "available_time_field": "fld_ca_implementation_pub_date", "date_granularity": "day", "same_day_use": "reject", "missing_available_time": "reject", "timezone": "Asia/Shanghai", "snapshot_semantics": "current_source_event", "source_maintenance_time_as_visibility": false}}
+  - {"policy_id": "available.trading_session.current_snapshot.v1", "policy_type": "availability", "rules": {"available_after": "session_open", "available_time_field": "fld_cn_trade_day", "timezone": "Asia/Shanghai", "snapshot_semantics": "current_source_snapshot", "historical_publication_claim": "none", "claim_ceiling": "research_observation"}}
+  - {"policy_id": "drift.strict.v1", "policy_type": "schema_drift", "rules": {"schema_changed": "reject", "unknown": "reject"}}
+  - {"policy_id": "revision.etf.corporate_action.v1", "policy_type": "revision", "rules": {"selection": "latest_revision_available_at_or_before_as_of", "revision_field": "fld_etf_ca_mod_time", "future_revision": "reject"}}
+  - {"policy_id": "revision.factor_publication.v1", "policy_type": "revision", "rules": {"selection": "exact_publication_and_dataset_revision", "draft_publication": "reject"}}
+  - {"policy_id": "revision.futures.tick.visible.v1", "policy_type": "revision", "rules": {"selection": "latest_revision_available_at_or_before_as_of", "revision_field": "fld_futures_tick_revised_at", "future_revision": "reject"}}
+  - {"policy_id": "revision.none.v1", "policy_type": "revision", "rules": {"mode": "none"}}
+  - {"policy_id": "revision.profit_forecast.visible.v1", "policy_type": "revision", "rules": {"selection": "latest_revision_available_at_or_before_as_of", "revision_field": "fld_profit_forecast_mod_time", "future_revision": "reject"}}
+  - {"policy_id": "revision.stock.corporate_action.v1", "policy_version": 2, "policy_type": "revision", "contract_version": "catalog-contract-v2", "rules": {"selection": "current_source_event_by_publication", "revision_field": "fld_ca_implementation_pub_date", "future_revision": "reject", "duplicate_winner": "reject", "historical_source_versions_required": false}}
+  - {"policy_id": "scope.minute.catalog.v4", "policy_version": 8, "policy_type": "reference_scope", "validator_id": "catalog.minute.capability-manifest.v1", "applicability": {"market": "cn", "frequency": "minute"}, "rules": {"consumer_id": "catalog.minute.contracts", "minute_capability_manifest_hash": "5f8e1e55f75d53d73a62018612050f4c4434e03c1174c60dc3b1c9cd3c69e838", "contract_version": "minute-capability-binding-v1", "binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54"}}
+datasets:
+  - dataset_id: "cn_market.trading_sessions"
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    entity_axis: "relation"
+    object_name: "trade_days"
+    source_profile: "source"
+    expected_schema_revision: "0decb222ef3c2c72a4dffa43ebe8282a9fa9bdd4ad9081f57dee851b94166d54"
+    primary_key: ["fld_cn_trade_day"]
+    event_time_field: "fld_cn_trade_day"
+    available_time_policy: "available.trading_session.current_snapshot.v1"
+    fields:
+      - {"field_id": "fld_cn_trade_day", "logical_name": "market.cn.trading_session.date", "physical_column": "trade_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.trading_session.current_snapshot.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_cn_trade_day", "available_time_field": "fld_cn_trade_day"}}
+  - dataset_id: "cn_equity.daily_bar"
+    dataset_version: 3
+    binding_version: 3
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    object_name: "daily_price_unadjusted"
+    expected_schema_revision: "666461bfd0d69af9d6878812694f38926058fa056241e44fdec5a29ded8ac0df"
+    primary_key: ["fld_equity_daily_date", "fld_equity_daily_code"]
+    event_time_field: "fld_equity_daily_date"
+    available_time_policy: "available.daily.v1"
+    fields:
+      - {"field_id": "fld_equity_daily_date", "logical_name": "market.trading_date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_code", "logical_name": "instrument.equity.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_open", "logical_name": "market.equity.bar.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_equity_daily_high", "logical_name": "market.equity.bar.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_equity_daily_low", "logical_name": "market.equity.bar.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_equity_daily_close", "logical_name": "market.equity.bar.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_equity_daily_volume", "logical_name": "market.equity.bar.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "share", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_high_limit", "logical_name": "market.equity.limit.high", "physical_column": "high_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_low_limit", "logical_name": "market.equity.limit.low", "physical_column": "low_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_pre_close", "logical_name": "market.equity.bar.pre_close", "physical_column": "pre_close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_paused", "logical_name": "market.equity.paused", "physical_column": "paused", "data_type": "bool", "semantic_type": "flag", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_equity_daily_factor", "logical_name": "market.equity.adjustment.factor", "physical_column": "factor", "data_type": "float64", "semantic_type": "ratio", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+  - dataset_id: "cn_equity.session_open_state"
+    dataset_version: 2
+    binding_version: 2
+    contract_version: "catalog-contract-v2"
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    object_name: "daily_price_unadjusted"
+    source_profile: "source"
+    expected_schema_revision: "666461bfd0d69af9d6878812694f38926058fa056241e44fdec5a29ded8ac0df"
+    primary_key: ["fld_equity_open_state_date", "fld_equity_open_state_code"]
+    event_time_field: "fld_equity_open_state_date"
+    available_time_policy: "available.equity.session-open.v1"
+    revision_policy_id: "revision.none.v1"
+    decision: "approved"
+    decision_reason: "历史日线实际证券轴及开盘价、盘前停牌和绝对复权因子共同形成研究级相邻开盘收益输入"
+    fields:
+      - {"field_id": "fld_equity_open_state_date", "logical_name": "market.equity.session_open.date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.equity.session-open.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_code", "logical_name": "market.equity.session_open.instrument_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.equity.session-open.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_open", "logical_name": "market.equity.session_open.price", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.equity.session-open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_paused", "logical_name": "market.equity.session_open.paused", "physical_column": "paused", "data_type": "bool", "semantic_type": "flag", "unit": "dimensionless", "nullable": true, "availability_policy": "available.equity.session-open.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_factor", "logical_name": "market.equity.session_open.adjustment_factor", "physical_column": "factor", "data_type": "float64", "semantic_type": "ratio", "unit": "dimensionless", "nullable": true, "availability_policy": "available.equity.session-open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_pre_close", "logical_name": "market.equity.session_open.pre_close", "physical_column": "pre_close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.equity.session-open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_high_limit", "logical_name": "market.equity.session_open.high_limit", "physical_column": "high_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.equity.session-open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+      - {"field_id": "fld_equity_open_state_low_limit", "logical_name": "market.equity.session_open.low_limit", "physical_column": "low_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.equity.session-open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_equity_open_state_date", "available_time_field": "fld_equity_open_state_date"}}
+  - dataset_id: "cn_equity.minute_bar"
+    dataset_version: 4
+    binding_version: 7
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "minute"
+    object_name: "min1_stock"
+    expected_schema_revision: "081cbdfc9da7bc9510a11b426c4f7f2ddfc36d9b782f425e2fc9a285f37e57d6"
+    primary_key: ["fld_equity_minute_dt", "fld_equity_minute_code"]
+    event_time_field: "fld_equity_minute_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_stock", "instrument_role": "tradable", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_stock.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.stock.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "raw", "adjustment_usage": "pit_allowed", "source_kind": "collected", "adjustment_anchor": "none", "factor_snapshot_policy": "not_applicable", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_equity_minute_dt", "field_version": 4, "logical_name": "market.equity.minute.raw.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_code", "field_version": 4, "logical_name": "instrument.minute_equity.raw.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_open", "field_version": 4, "logical_name": "market.equity.minute.raw.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_close", "field_version": 4, "logical_name": "market.equity.minute.raw.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_high", "field_version": 4, "logical_name": "market.equity.minute.raw.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_low", "field_version": 4, "logical_name": "market.equity.minute.raw.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_volume", "field_version": 4, "logical_name": "market.equity.minute.raw.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "source_native_volume", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_money", "field_version": 4, "logical_name": "market.equity.minute.raw.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_equity_minute_avg", "field_version": 4, "logical_name": "market.equity.minute.raw.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+  - dataset_id: "cn_equity.minute_bar.pre_adjusted"
+    dataset_version: 2
+    binding_version: 5
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "minute"
+    object_name: "min1_stock_forward_adjusted"
+    expected_schema_revision: "667a7ffb5bdcfc76fd9e5d9eecda6dd3308af62eadf5fadccf52cdc8589f1671"
+    primary_key: ["fld_equity_minute_pre_dt", "fld_equity_minute_pre_code"]
+    event_time_field: "fld_equity_minute_pre_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_stock", "instrument_role": "tradable", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_stock.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.stock.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "pre", "adjustment_usage": "analysis_only", "source_kind": "dynamic_adjusted_view", "adjustment_anchor": "latest_full_history", "factor_snapshot_policy": "missing", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_equity_minute_pre_dt", "logical_name": "market.equity.minute.pre_adjusted.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_pre_code", "logical_name": "instrument.minute_equity.pre_adjusted.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_pre_open", "logical_name": "market.equity.minute.pre_adjusted.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_close", "logical_name": "market.equity.minute.pre_adjusted.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_high", "logical_name": "market.equity.minute.pre_adjusted.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_low", "logical_name": "market.equity.minute.pre_adjusted.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_volume", "logical_name": "market.equity.minute.pre_adjusted.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "source_native_volume", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_money", "logical_name": "market.equity.minute.pre_adjusted.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+      - {"field_id": "fld_equity_minute_pre_avg", "logical_name": "market.equity.minute.pre_adjusted.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["pre"]}
+  - dataset_id: "cn_equity.minute_bar.post_adjusted"
+    dataset_version: 2
+    binding_version: 5
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "minute"
+    object_name: "min1_stock_backward_adjusted"
+    expected_schema_revision: "ce29dccc76fc4114fcd0f90323d1919dd9fb42ba89b32255ee963f2ace2d57a1"
+    primary_key: ["fld_equity_minute_post_dt", "fld_equity_minute_post_code"]
+    event_time_field: "fld_equity_minute_post_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_stock", "instrument_role": "tradable", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_stock.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.stock.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "post", "adjustment_usage": "analysis_only", "source_kind": "dynamic_adjusted_view", "adjustment_anchor": "latest_full_history", "factor_snapshot_policy": "missing", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_equity_minute_post_dt", "logical_name": "market.equity.minute.post_adjusted.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_post_code", "logical_name": "instrument.minute_equity.post_adjusted.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_equity_minute_post_open", "logical_name": "market.equity.minute.post_adjusted.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_close", "logical_name": "market.equity.minute.post_adjusted.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_high", "logical_name": "market.equity.minute.post_adjusted.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_low", "logical_name": "market.equity.minute.post_adjusted.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_volume", "logical_name": "market.equity.minute.post_adjusted.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "source_native_volume", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_money", "logical_name": "market.equity.minute.post_adjusted.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+      - {"field_id": "fld_equity_minute_post_avg", "logical_name": "market.equity.minute.post_adjusted.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["post"]}
+  - dataset_id: "cn_fund.minute_bar"
+    dataset_version: 3
+    binding_version: 6
+    market: "cn_etf"
+    instrument_type: "etf"
+    frequency: "minute"
+    object_name: "min1_fund"
+    expected_schema_revision: "d1e4062120333f26c9f0e7924bf18dab465c6ce03fcb156a69e21bac6f2f6ec8"
+    primary_key: ["fld_fund_minute_dt", "fld_fund_minute_code"]
+    event_time_field: "fld_fund_minute_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_etf", "instrument_role": "tradable", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_fund.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.fund.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "raw", "adjustment_usage": "pit_allowed", "source_kind": "collected", "adjustment_anchor": "none", "factor_snapshot_policy": "not_applicable", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_fund_minute_dt", "field_version": 3, "logical_name": "market.fund.minute.raw.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_fund_minute_code", "field_version": 3, "logical_name": "instrument.minute_fund.raw.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_fund_minute_open", "field_version": 3, "logical_name": "market.fund.minute.raw.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_close", "field_version": 3, "logical_name": "market.fund.minute.raw.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_high", "field_version": 3, "logical_name": "market.fund.minute.raw.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_low", "field_version": 3, "logical_name": "market.fund.minute.raw.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_volume", "field_version": 3, "logical_name": "market.fund.minute.raw.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "source_native_volume", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_money", "field_version": 3, "logical_name": "market.fund.minute.raw.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_fund_minute_avg", "field_version": 3, "logical_name": "market.fund.minute.raw.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+  - dataset_id: "cn_index.minute_bar"
+    dataset_version: 2
+    binding_version: 5
+    market: "cn_index"
+    instrument_type: "index"
+    frequency: "minute"
+    object_name: "min1_index"
+    expected_schema_revision: "8976be8236f20d84b5ece63afcfeff503e233e3ce85e06c82270cfeded2a9cce"
+    primary_key: ["fld_index_minute_dt", "fld_index_minute_code"]
+    event_time_field: "fld_index_minute_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_index", "instrument_role": "benchmark_only", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_index.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.index.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "raw", "adjustment_usage": "pit_allowed", "source_kind": "collected", "adjustment_anchor": "none", "factor_snapshot_policy": "not_applicable", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_index_minute_dt", "logical_name": "market.index.minute.raw.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_index_minute_code", "logical_name": "instrument.minute_index.raw.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_index_minute_open", "logical_name": "market.index.minute.raw.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "index_point", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_close", "logical_name": "market.index.minute.raw.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "index_point", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_high", "logical_name": "market.index.minute.raw.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "index_point", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_low", "logical_name": "market.index.minute.raw.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "index_point", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_volume", "logical_name": "market.index.minute.raw.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "source_native_volume", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_money", "logical_name": "market.index.minute.raw.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_index_minute_avg", "logical_name": "market.index.minute.raw.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "index_point", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+  - dataset_id: "cn_futures.minute_bar"
+    dataset_version: 2
+    binding_version: 5
+    market: "cn_future"
+    instrument_type: "future_contract"
+    frequency: "minute"
+    object_name: "min1_futures"
+    expected_schema_revision: "7e086f50f3718e21bb2240544a139f3db13971654eb7aeeb1381bdee30647666"
+    primary_key: ["fld_futures_minute_dt", "fld_futures_minute_code"]
+    event_time_field: "fld_futures_minute_dt"
+    available_time_policy: "available.minute.completed_bar.v1"
+    minute_semantics: {"asset_class": "cn_future", "instrument_role": "tradable", "bar_interval": "1m", "timezone": "Asia/Shanghai", "timestamp_storage": "naive_local_wall_clock", "timestamp_role": "completed_bar_end", "session_policy_ref": "session.cn_futures.minute.v1", "availability_policy_ref": "available.minute.completed_bar.v1", "scope_policy_ref": "scope.minute.catalog.v4", "source_delivery": "historical_batch", "quality_policy_refs": ["quality.minute.common_fields.v1", "quality.minute.futures.avg_coverage.v1", "quality.minute.futures.open_interest.v1"], "semantics_version": "minute-dataset-semantics-v1"}
+    minute_source_semantics: {"adjustment_mode": "raw", "adjustment_usage": "pit_allowed", "source_kind": "collected", "adjustment_anchor": "none", "factor_snapshot_policy": "not_applicable", "scope_binding_hash": "0edad9a4c0cbe708abaf90bd3bc87fa1bc2cebe39eb0fbe39ef129291406fb54", "evidence_refs": ["tests/fixtures/synthetic_catalog.yaml"], "semantics_version": "minute-source-semantics-v1"}
+    fields:
+      - {"field_id": "fld_futures_minute_dt", "logical_name": "market.futures.minute.raw.end_time", "physical_column": "dt", "data_type": "timestamp[us]", "semantic_type": "datetime", "unit": "minute", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_futures_minute_code", "logical_name": "instrument.minute_futures.raw.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.minute.completed_bar.v1"}
+      - {"field_id": "fld_futures_minute_open", "logical_name": "market.futures.minute.raw.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "source_quote_unit", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_close", "logical_name": "market.futures.minute.raw.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "source_quote_unit", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_high", "logical_name": "market.futures.minute.raw.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "source_quote_unit", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_low", "logical_name": "market.futures.minute.raw.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "source_quote_unit", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_volume", "logical_name": "market.futures.minute.raw.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "contract", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_money", "logical_name": "market.futures.minute.raw.money", "physical_column": "money", "data_type": "float64", "semantic_type": "turnover", "unit": "CNY", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_avg", "logical_name": "market.futures.minute.raw.avg", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "source_quote_unit", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+      - {"field_id": "fld_futures_minute_open_interest", "logical_name": "market.futures.minute.raw.open_interest", "physical_column": "open_interest", "data_type": "float64", "semantic_type": "position", "unit": "contract", "nullable": true, "availability_policy": "available.minute.completed_bar.v1", "adjustment_allowed": ["raw"]}
+  - dataset_id: "cn_instrument.master"
+    dataset_version: 3
+    binding_version: 3
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "event"
+    object_name: "all_stocks"
+    expected_schema_revision: "c232b3528893e380b4c15481479c993c16055e8a4c233ec54076d3d8ccf88e0b"
+    primary_key: ["fld_instrument_code"]
+    event_time_field: "fld_instrument_list_date"
+    available_time_policy: "available.current_snapshot.business_effective.v1"
+    fields:
+      - {"field_id": "fld_instrument_code", "field_version": 2, "logical_name": "instrument.master.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+      - {"field_id": "fld_instrument_list_date", "field_version": 2, "logical_name": "instrument.list_date", "physical_column": "start_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+      - {"field_id": "fld_instrument_delist_date", "logical_name": "instrument.delist_date", "physical_column": "end_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.current_snapshot.business_effective.v1"}
+      - {"field_id": "fld_instrument_type", "field_version": 2, "logical_name": "instrument.security_type", "physical_column": "type", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+  - dataset_id: "cn_universe.st_status"
+    dataset_version: 2
+    binding_version: 2
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    object_name: "is_st"
+    expected_schema_revision: "e972a4c02ff4a836c688bdbdc67ef6c6ba087bcdb186642e4109e12d29d7d752"
+    primary_key: ["fld_st_date", "fld_st_code"]
+    event_time_field: "fld_st_date"
+    available_time_policy: "available.current_snapshot.business_effective.v1"
+    fields:
+      - {"field_id": "fld_st_date", "field_version": 2, "logical_name": "universe.st.date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+      - {"field_id": "fld_st_code", "field_version": 2, "logical_name": "universe.st.instrument_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+      - {"field_id": "fld_st_flag", "field_version": 2, "logical_name": "universe.st.flag", "physical_column": "is_st", "data_type": "bool", "semantic_type": "flag", "unit": "dimensionless", "nullable": false, "availability_policy": "available.current_snapshot.business_effective.v1"}
+  - dataset_id: "cn_etf.daily_bar"
+    market: "cn_etf"
+    instrument_type: "etf"
+    frequency: "daily"
+    object_name: "fund_price"
+    expected_schema_revision: "69b0934c2ee334a560e624a11f0e1af1ef916d29faa4496a6ebf7c8f1df4e8de"
+    primary_key: ["fld_etf_date", "fld_etf_code"]
+    event_time_field: "fld_etf_date"
+    available_time_policy: "available.daily.v1"
+    fields:
+      - {"field_id": "fld_etf_date", "logical_name": "market.etf.trading_date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_code", "logical_name": "instrument.etf.id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_open", "logical_name": "market.etf.bar.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_etf_close", "logical_name": "market.etf.bar.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1", "adjustment_allowed": ["unadjusted"]}
+      - {"field_id": "fld_etf_volume", "logical_name": "market.etf.bar.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "share", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_high_limit", "logical_name": "market.etf.limit.high", "physical_column": "high_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_low_limit", "logical_name": "market.etf.limit.low", "physical_column": "low_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_pre_close", "logical_name": "market.etf.bar.pre_close", "physical_column": "pre_close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_paused", "logical_name": "market.etf.paused", "physical_column": "paused", "data_type": "bool", "semantic_type": "flag", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_etf_factor", "logical_name": "market.etf.adjustment.factor", "physical_column": "factor", "data_type": "float64", "semantic_type": "ratio", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+  - dataset_id: "cn_etf.corporate_action"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 2
+    binding_version: 3
+    result_cardinality: "zero_or_more"
+    market: "cn_etf"
+    instrument_type: "etf"
+    frequency: "event"
+    object_name: "finance_fund_dividend"
+    expected_schema_revision: "1086fccfef8fdcf9f471d13cf5647f601884941a8d6220d9f0aae91ad5cb6db1"
+    primary_key: ["fld_etf_ca_id"]
+    event_time_field: "fld_etf_ca_ex_date"
+    available_time_policy: "available.etf.corporate_action.v1"
+    revision_policy_id: "revision.etf.corporate_action.v1"
+    fields:
+      - {"field_id": "fld_etf_ca_id", "logical_name": "corporate_action.etf.source_id", "physical_column": "id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_code", "logical_name": "corporate_action.etf.instrument_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_pub_date", "logical_name": "corporate_action.etf.publication_date", "physical_column": "pub_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_event_id", "logical_name": "corporate_action.etf.event_id", "physical_column": "event_id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_event", "logical_name": "corporate_action.etf.event", "physical_column": "event", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_process_id", "logical_name": "corporate_action.etf.process_id", "physical_column": "process_id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_process", "logical_name": "corporate_action.etf.process", "physical_column": "process", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_cash_per_share", "logical_name": "corporate_action.etf.cash_per_share", "physical_column": "proportion", "data_type": "decimal128", "semantic_type": "cash_amount", "unit": "CNY/share", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_split_ratio", "logical_name": "corporate_action.etf.split_ratio", "physical_column": "split_ratio", "data_type": "decimal128", "semantic_type": "ratio", "unit": "share/share", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_record_date", "logical_name": "corporate_action.etf.record_date", "physical_column": "record_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_ex_date", "logical_name": "corporate_action.etf.ex_date", "physical_column": "ex_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_pay_date", "logical_name": "corporate_action.etf.pay_date", "physical_column": "fund_paid_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_status", "logical_name": "corporate_action.etf.status", "physical_column": "status", "data_type": "int8", "semantic_type": "category", "unit": "dimensionless", "nullable": true, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_add_time", "logical_name": "corporate_action.etf.source_added_at", "physical_column": "addTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+      - {"field_id": "fld_etf_ca_mod_time", "logical_name": "corporate_action.etf.source_revised_at", "physical_column": "modTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.etf.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_etf_ca_pub_date", "revision_field": "fld_etf_ca_mod_time"}}
+  - dataset_id: "cn_futures.daily_bar"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 2
+    binding_version: 2
+    market: "cn_future"
+    instrument_type: "future_contract"
+    frequency: "daily"
+    object_name: "futures_price"
+    expected_schema_revision: "b1b57d7e952a18c527b2d06be03ed67456c4bd8f248320fb19365b13e3980f77"
+    primary_key: ["fld_futures_daily_date", "fld_futures_daily_code"]
+    event_time_field: "fld_futures_daily_date"
+    available_time_policy: "available.futures.daily.next-session.v1"
+    fields:
+      - {"field_id": "fld_futures_daily_date", "field_version": 2, "logical_name": "market.futures.trading_date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_code", "field_version": 2, "logical_name": "instrument.future.contract_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_open", "field_version": 2, "logical_name": "market.futures.bar.open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_high", "logical_name": "market.futures.bar.high", "physical_column": "high", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_low", "logical_name": "market.futures.bar.low", "physical_column": "low", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_close", "field_version": 2, "logical_name": "market.futures.bar.close", "physical_column": "close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_volume", "field_version": 2, "logical_name": "market.futures.bar.volume", "physical_column": "volume", "data_type": "float64", "semantic_type": "volume", "unit": "contract", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_turnover", "logical_name": "market.futures.bar.turnover", "physical_column": "money", "data_type": "float64", "semantic_type": "cash_amount", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_high_limit", "logical_name": "market.futures.limit.high", "physical_column": "high_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_low_limit", "logical_name": "market.futures.limit.low", "physical_column": "low_limit", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_average", "logical_name": "market.futures.bar.average", "physical_column": "avg", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_pre_close", "logical_name": "market.futures.bar.pre_close", "physical_column": "pre_close", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+      - {"field_id": "fld_futures_daily_open_interest", "field_version": 2, "logical_name": "market.futures.open_interest", "physical_column": "open_interest", "data_type": "float64", "semantic_type": "position", "unit": "contract", "nullable": true, "availability_policy": "available.futures.daily.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_daily_date", "available_time_field": "fld_futures_daily_date"}}
+  - dataset_id: "cn_futures.session_open_state"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 2
+    binding_version: 2
+    market: "cn_future"
+    instrument_type: "future_contract"
+    frequency: "daily"
+    object_name: "futures_price"
+    expected_schema_revision: "b1b57d7e952a18c527b2d06be03ed67456c4bd8f248320fb19365b13e3980f77"
+    primary_key: ["fld_futures_open_date", "fld_futures_open_code"]
+    event_time_field: "fld_futures_open_date"
+    available_time_policy: "available.futures.open.v1"
+    fields:
+      - {"field_id": "fld_futures_open_date", "field_version": 2, "logical_name": "market.futures.session_open.date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.open.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_open_date", "available_time_field": "fld_futures_open_date"}}
+      - {"field_id": "fld_futures_open_code", "field_version": 2, "logical_name": "market.futures.session_open.contract_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.open.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_open_date", "available_time_field": "fld_futures_open_date"}}
+      - {"field_id": "fld_futures_open_open", "field_version": 2, "logical_name": "market.futures.session_open", "physical_column": "open", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.open.v1", "adjustment_allowed": ["unadjusted"], "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_open_date", "available_time_field": "fld_futures_open_date"}}
+  - dataset_id: "cn_futures.settlement"
+    contract_version: "catalog-contract-v2"
+    market: "cn_future"
+    instrument_type: "future_contract"
+    frequency: "daily"
+    object_name: "futures_settle"
+    expected_schema_revision: "c93a929165e79a239e168c7006097efd068b621c0b5a8c37eacca8ba55591c3f"
+    primary_key: ["fld_futures_settlement_date", "fld_futures_settlement_code"]
+    event_time_field: "fld_futures_settlement_date"
+    available_time_policy: "available.futures.settlement.next-session.v1"
+    fields:
+      - {"field_id": "fld_futures_settlement_date", "logical_name": "market.futures.settlement.date", "physical_column": "date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.settlement.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_settlement_date", "available_time_field": "fld_futures_settlement_date"}}
+      - {"field_id": "fld_futures_settlement_code", "logical_name": "market.futures.settlement.contract_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.settlement.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_settlement_date", "available_time_field": "fld_futures_settlement_date"}}
+      - {"field_id": "fld_futures_settlement_price", "logical_name": "market.futures.settlement.price", "physical_column": "settle_price", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": true, "availability_policy": "available.futures.settlement.next-session.v1", "observation_model": "market_event", "observation_keys": {"event_time_field": "fld_futures_settlement_date", "available_time_field": "fld_futures_settlement_date"}}
+  - dataset_id: "cn_futures.multiplier"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 2
+    binding_version: 3
+    market: "cn_future"
+    instrument_type: "future_product"
+    frequency: "event"
+    source_profile: "rq"
+    environment: "prod"
+    object_name: "futures_contract_multiplier"
+    expected_schema_revision: "8888ba3365ba7a9937f568176300689989f2a4f17a1160ddab05c67909c177b1"
+    primary_key: ["fld_futures_multiplier_symbol", "fld_futures_multiplier_exchange", "fld_futures_multiplier_effective"]
+    event_time_field: "fld_futures_multiplier_effective"
+    available_time_policy: "available.futures.multiplier.interval.v1"
+    fields:
+      - {"field_id": "fld_futures_multiplier_symbol", "logical_name": "instrument.future.underlying_symbol", "physical_column": "underlying_symbol", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.multiplier.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "available_time_field": "fld_futures_multiplier_effective"}}
+      - {"field_id": "fld_futures_multiplier_exchange", "logical_name": "instrument.future.exchange", "physical_column": "exchange", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.multiplier.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "available_time_field": "fld_futures_multiplier_effective"}}
+      - {"field_id": "fld_futures_multiplier_value", "logical_name": "rules.futures.contract_multiplier", "physical_column": "contract_multiplier", "data_type": "float64", "semantic_type": "ratio", "unit": "contract_unit", "nullable": false, "availability_policy": "available.futures.multiplier.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "available_time_field": "fld_futures_multiplier_effective"}}
+      - {"field_id": "fld_futures_multiplier_effective", "logical_name": "rules.futures.multiplier.effective_date", "physical_column": "effective_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.multiplier.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "available_time_field": "fld_futures_multiplier_effective"}}
+      - {"field_id": "fld_futures_multiplier_cancel", "logical_name": "rules.futures.multiplier.cancel_date", "physical_column": "cancel_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.multiplier.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_multiplier_effective", "effective_to_field": "fld_futures_multiplier_cancel", "available_time_field": "fld_futures_multiplier_effective"}}
+  - dataset_id: "cn_futures.tick_rule"
+    contract_version: "catalog-contract-v2"
+    market: "cn_future"
+    instrument_type: "future_product"
+    frequency: "event"
+    source_profile: "exchange_snapshot"
+    environment: "approved_archive"
+    object_name: "futures_tick_rule"
+    expected_schema_revision: "ccf134d3255f6a1b325cb569b485d5ed2afb65dd9cb03bbc9a74850de337a166"
+    primary_key: ["fld_futures_tick_product", "fld_futures_tick_exchange", "fld_futures_tick_effective_from"]
+    event_time_field: "fld_futures_tick_effective_from"
+    available_time_policy: "available.futures.tick.interval.v1"
+    revision_policy_id: "revision.futures.tick.visible.v1"
+    fields:
+      - {"field_id": "fld_futures_tick_product", "logical_name": "rules.futures.tick.product", "physical_column": "product", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_exchange", "logical_name": "rules.futures.tick.exchange", "physical_column": "exchange", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_value", "logical_name": "rules.futures.tick.price_tick", "physical_column": "tick_value", "data_type": "float64", "semantic_type": "price", "unit": "CNY", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_effective_from", "logical_name": "rules.futures.tick.effective_from", "physical_column": "effective_from", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_effective_to", "logical_name": "rules.futures.tick.effective_to", "physical_column": "effective_to", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_available_at", "logical_name": "rules.futures.tick.available_at", "physical_column": "available_at", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_revised_at", "logical_name": "rules.futures.tick.revised_at", "physical_column": "revised_at", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+      - {"field_id": "fld_futures_tick_source_hash", "logical_name": "rules.futures.tick.source_hash", "physical_column": "source_hash", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.futures.tick.interval.v1", "observation_model": "interval_valid", "observation_keys": {"effective_from_field": "fld_futures_tick_effective_from", "effective_to_field": "fld_futures_tick_effective_to", "available_time_field": "fld_futures_tick_available_at"}}
+  - dataset_id: "cn_corporate_action.events"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 5
+    binding_version: 5
+    result_cardinality: "zero_or_more"
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "event"
+    object_name: "finance_stk_xr_xd"
+    expected_schema_revision: "6e9f2c9720702f328e56bd80f8e3b7216b42297fbafd666549a27174195f0749"
+    primary_key: ["fld_ca_id"]
+    event_time_field: "fld_ca_ex_date"
+    available_time_policy: "available.stock.corporate_action.v1"
+    revision_policy_id: "revision.stock.corporate_action.v1"
+    fields:
+      - {"field_id": "fld_ca_id", "field_version": 2, "logical_name": "corporate_action.stock.source_id", "physical_column": "id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_code", "field_version": 2, "logical_name": "corporate_action.stock.instrument_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_implementation_pub_date", "field_version": 2, "logical_name": "corporate_action.stock.implementation_publication_date", "physical_column": "implementation_pub_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_cash_per_ten", "field_version": 2, "logical_name": "corporate_action.stock.cash_per_ten", "physical_column": "bonus_ratio_rmb", "data_type": "decimal128", "semantic_type": "cash_amount", "unit": "CNY/10share", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_stock_per_ten", "field_version": 2, "logical_name": "corporate_action.stock.stock_dividend_per_ten", "physical_column": "dividend_ratio", "data_type": "decimal128", "semantic_type": "ratio", "unit": "share/10share", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_transfer_per_ten", "field_version": 2, "logical_name": "corporate_action.stock.transfer_per_ten", "physical_column": "transfer_ratio", "data_type": "decimal128", "semantic_type": "ratio", "unit": "share/10share", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_record_date", "field_version": 2, "logical_name": "corporate_action.stock.record_date", "physical_column": "a_registration_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_ex_date", "field_version": 2, "logical_name": "corporate_action.stock.ex_date", "physical_column": "a_xr_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_cash_arrival_date", "field_version": 3, "logical_name": "corporate_action.stock.cash_arrival_date", "physical_column": "a_bonus_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_stock_arrival_date", "field_version": 3, "logical_name": "corporate_action.stock.stock_arrival_date", "physical_column": "dividend_arrival_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_transfer_arrival_date", "field_version": 2, "logical_name": "corporate_action.stock.transfer_arrival_date", "physical_column": "a_transfer_arrival_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_listing_date", "field_version": 2, "logical_name": "corporate_action.stock.listing_date", "physical_column": "a_increment_listing_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_plan_progress", "field_version": 2, "logical_name": "corporate_action.stock.plan_progress", "physical_column": "plan_progress", "data_type": "string", "semantic_type": "category", "unit": "dimensionless", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_plan_progress_code", "field_version": 2, "logical_name": "corporate_action.stock.plan_progress_code", "physical_column": "plan_progress_code", "data_type": "int64", "semantic_type": "category", "unit": "dimensionless", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_status", "field_version": 2, "logical_name": "corporate_action.stock.status", "physical_column": "status", "data_type": "int8", "semantic_type": "category", "unit": "dimensionless", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_add_time", "field_version": 2, "logical_name": "corporate_action.stock.source_added_at", "physical_column": "addTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_mod_time", "field_version": 2, "logical_name": "corporate_action.stock.source_revised_at", "physical_column": "modTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": false, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+      - {"field_id": "fld_ca_note", "field_version": 1, "logical_name": "corporate_action.stock.note", "physical_column": "note", "data_type": "string", "semantic_type": "text", "unit": "dimensionless", "nullable": true, "availability_policy": "available.stock.corporate_action.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_ca_implementation_pub_date", "revision_field": "fld_ca_implementation_pub_date"}}
+  - dataset_id: "cn_finance.profit_forecast_event"
+    contract_version: "catalog-contract-v2"
+    dataset_version: 2
+    binding_version: 2
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "event"
+    object_name: "finance_stk_fin_forcast"
+    expected_schema_revision: "44849dc933dd3a06e7907a179a2cf448a0ddb92809795309589bfa51ba74c994"
+    primary_key: ["fld_profit_forecast_code", "fld_profit_forecast_pub_date", "fld_profit_forecast_end_date", "fld_profit_forecast_type_id"]
+    event_time_field: "fld_profit_forecast_pub_date"
+    available_time_policy: "available.profit_forecast.next_session_open.v1"
+    revision_policy_id: "revision.profit_forecast.visible.v1"
+    fields:
+      - {"field_id": "fld_profit_forecast_id", "logical_name": "announcement.profit_forecast.source_id", "physical_column": "id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_code", "logical_name": "announcement.profit_forecast.instrument_id", "physical_column": "code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_pub_date", "logical_name": "announcement.profit_forecast.publication_date", "physical_column": "pub_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_end_date", "logical_name": "announcement.profit_forecast.report_period_end", "physical_column": "end_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_type_id", "logical_name": "announcement.profit_forecast.type_id", "physical_column": "type_id", "data_type": "int64", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_profit_min", "logical_name": "announcement.profit_forecast.profit_min", "physical_column": "profit_min", "data_type": "decimal128", "semantic_type": "financial", "unit": "CNY", "nullable": true, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}, "finance_semantics": {"report_period": "forecast_period_end", "publication_date": "pub_date", "revision_id": "modTime_visible_latest", "accounting_scope": "disclosed_forecast", "value_semantics": "forecast_lower_bound", "unit": "CNY", "currency": "CNY", "ttm_policy": "none"}}
+      - {"field_id": "fld_profit_forecast_profit_max", "logical_name": "announcement.profit_forecast.profit_max", "physical_column": "profit_max", "data_type": "decimal128", "semantic_type": "financial", "unit": "CNY", "nullable": true, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}, "finance_semantics": {"report_period": "forecast_period_end", "publication_date": "pub_date", "revision_id": "modTime_visible_latest", "accounting_scope": "disclosed_forecast", "value_semantics": "forecast_upper_bound", "unit": "CNY", "currency": "CNY", "ttm_policy": "none"}}
+      - {"field_id": "fld_profit_forecast_add_time", "logical_name": "announcement.profit_forecast.created_at", "physical_column": "addTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": true, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+      - {"field_id": "fld_profit_forecast_mod_time", "logical_name": "announcement.profit_forecast.revised_at", "physical_column": "modTime", "data_type": "timestamp", "semantic_type": "datetime", "unit": "microsecond", "nullable": true, "availability_policy": "available.profit_forecast.next_session_open.v1", "observation_model": "point_in_time", "observation_keys": {"available_time_field": "fld_profit_forecast_pub_date", "revision_field": "fld_profit_forecast_mod_time"}}
+  - dataset_id: "factor.custom.daily"
+    dataset_version: 1
+    binding_version: 1
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    object_name: "custom_factor_daily"
+    source_profile: "factor"
+    expected_schema_revision: "84b8c7ce050ca25800541d8dae0151e5e8a03fd76e47c5e0d614f3cb9b8d8f35"
+    primary_key: ["fld_custom_date", "fld_custom_code", "fld_custom_factor_id"]
+    event_time_field: "fld_custom_date"
+    available_time_policy: "available.daily.v1"
+    revision_policy_id: "revision.factor_publication.v1"
+    decision: "approved"
+    binding_status: "approved"
+    decision_reason: "自定义配方已启用并通过正式Publisher发布；真实值、缺失审计和次交易日开盘可见政策已只读复核"
+    fields:
+      - {"field_id": "fld_custom_date", "logical_name": "factor.custom.observation_date", "physical_column": "trade_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_custom_code", "logical_name": "factor.custom.instrument_id", "physical_column": "stock_code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_custom_factor_id", "logical_name": "factor.custom.factor_id", "physical_column": "factor_id", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_custom_value", "logical_name": "factor.custom.value", "physical_column": "value", "data_type": "float64", "semantic_type": "factor_score", "unit": "dimensionless", "nullable": true, "availability_policy": "available.daily.v1"}
+  - dataset_id: "factor.alpha101.daily"
+    dataset_version: 2
+    binding_version: 2
+    market: "cn_stock"
+    instrument_type: "equity"
+    frequency: "daily"
+    object_name: "alpha101_daily"
+    source_profile: "factor"
+    expected_schema_revision: "a88d66a9ee5669e845b64f167ee5e4f60450361f50adaf2a772cbb5c39cf4222"
+    primary_key: ["fld_alpha101_date", "fld_alpha101_code"]
+    event_time_field: "fld_alpha101_date"
+    available_time_policy: "available.daily.v1"
+    revision_policy_id: "revision.factor_publication.v1"
+    decision: "approved"
+    binding_status: "approved"
+    decision_reason: "合成公开测试用 Alpha101 日频因子合同"
+    fields:
+      - {"field_id": "fld_alpha101_date", "logical_name": "factor.alpha101.date", "physical_column": "trade_date", "data_type": "date32", "semantic_type": "date", "unit": "day", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_alpha101_code", "logical_name": "factor.alpha101.instrument_id", "physical_column": "stock_code", "data_type": "string", "semantic_type": "identifier", "unit": "dimensionless", "nullable": false, "availability_policy": "available.daily.v1"}
+      - {"field_id": "fld_alpha101_001", "logical_name": "factor.alpha101.alpha001", "physical_column": "alpha001", "data_type": "float64", "semantic_type": "factor_score", "unit": "dimensionless", "nullable": true, "availability_policy": "available.daily.v1"}

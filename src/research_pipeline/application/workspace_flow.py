@@ -10,69 +10,37 @@ import sys
 from research_pipeline.packages import load_research_package, read_package_documents
 from research_pipeline.workspace import (
     WorkspaceError,
-    allocate_execution,
+    _allocate_execution as allocate_execution,
+    _run_workspace_execution,
+    _workspace_execution_context,
     load_workspace,
-    run_workspace_execution,
     resume_workspace_execution,
-    workspace_execution_context,
     record_workspace_continuation,
     record_workspace_result_completion,
 )
 
 from .command_suggestion import command_suggestion
 from . import result_delivery, research_package, research_plan, research_run, runtime_lifecycle
-
-
-_RUNTIME_OPTIONS = (
-    "mode", "workers", "no_temp_limit", "resource_state_dir", "resource_memory_bytes",
-    "resource_cpu_slots", "resource_scratch_bytes", "resource_process_slots",
-    "resource_timeout_seconds", "resource_stale_seconds", "source_db",
-    "input_snapshot_manifest", "minute_data_root", "reuse_run_root", "require_reused_node", "reuse_failed_run_root", "persist_inputs",
-)
+from .runtime_options import RuntimeOptions
 
 
 def workspace_arguments(**values) -> Namespace:
     """为程序调用提供与正式入口相同的可选参数默认值。"""
-    defaults = {name: None for name in _RUNTIME_OPTIONS}
+    defaults = RuntimeOptions().to_dict()
     defaults.update(
-        mode="deterministic_serial", workers=None, resource_stale_seconds=30.0,
-        source_db=[], reuse_run_root=[], require_reused_node=[],
         clock=None, root_seed=None, label=None, data_db=None, execution_id=None,
-        extension_bundle=[], source_archive_root=None, persist_inputs=False, no_temp_limit=False,
+        extension_bundle=[], source_archive_root=None,
     )
     return Namespace(**{**defaults, **values})
 
 
 def normalize_runtime_options(mapping) -> dict[str, object]:
     """解析程序传入的运行选项；来源和输出位置由正式编排冻结。"""
-    allowed = set(_RUNTIME_OPTIONS) - {"source_db", "input_snapshot_manifest"}
-    if set(mapping) - allowed:
+    if "no_node_timeout" in mapping:
         raise ValueError("runtime_options 含非运行参数或覆盖冻结来源")
-    defaults = vars(workspace_arguments())
-    result = {name: defaults[name] for name in sorted(allowed)}
-    integers = {"workers", "resource_memory_bytes", "resource_cpu_slots", "resource_scratch_bytes", "resource_process_slots"}
-    floats = {"resource_timeout_seconds", "resource_stale_seconds"}
-    repeated = {"reuse_run_root", "require_reused_node"}
-    for name, value in mapping.items():
-        if value is None:
-            continue
-        if name in {"persist_inputs", "no_temp_limit"}:
-            if not isinstance(value, bool):
-                raise ValueError("persist_inputs必须为布尔值")
-        elif name in integers:
-            value = int(str(value))
-        elif name in floats:
-            value = float(str(value))
-        elif name in repeated:
-            value = [str(item) for item in (value if isinstance(value, list) else [value])]
-        else:
-            value = str(value)
-        result[name] = value
-    if result["mode"] not in {"deterministic_serial", "bounded_parallel", "partitioned_batch"}:
-        raise ValueError("未知正式执行模式")
-    if result["workers"] is not None and result["workers"] < 1:
-        raise ValueError("workers 必须是正整数")
-    return result
+    result = RuntimeOptions.from_mapping(mapping).to_dict()
+    return {name: result[name] for name in sorted(result)
+            if name not in {"source_db", "input_snapshot_manifest", "no_node_timeout"}}
 
 
 def _arguments(args, **updates) -> Namespace:
@@ -93,6 +61,7 @@ def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[
     stage = "prepare"
     execution_root = None
     try:
+        options = RuntimeOptions.from_namespace(args)
         config = load_workspace(args.workspace)
         package_root = str(config.package_root)
         if documents is None:
@@ -104,11 +73,11 @@ def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[
             raise WorkspaceError("execute 的 clock 必须与研究包 fixed_clock 一致")
         if args.root_seed is not None and args.root_seed != root_seed:
             raise WorkspaceError("execute 的 root_seed 必须与研究包一致")
-        if getattr(args, "input_snapshot_manifest", None):
+        if options.input_snapshot_manifest:
             from research_pipeline.data_plane.archived_inputs import load_archived_input_manifest
             from research_pipeline.data_plane import PathRolePolicy
 
-            archived = load_archived_input_manifest(args.input_snapshot_manifest)
+            archived = load_archived_input_manifest(options.input_snapshot_manifest)
             sources = {f"archive_{key}_input": value["root"]
                        for key, value in archived["requests"].items()}
             PathRolePolicy().validate(
@@ -117,8 +86,10 @@ def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[
             )
         stages[stage] = "pass"
         stage = "allocate"
-        allocator = allocation_handler or allocate_execution
-        allocation = allocator(config.root, clock=clock, root_seed=root_seed, label=args.label)
+        if allocation_handler is None:
+            allocation = allocate_execution(config, clock=clock, root_seed=root_seed, label=args.label)
+        else:
+            allocation = allocation_handler(config.root, clock=clock, root_seed=root_seed, label=args.label)
         execution_root = Path(allocation["execution_path"])
         outcome.update(
             execution_id=allocation["execution_id"],
@@ -127,7 +98,10 @@ def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[
         stages[stage] = "pass"
         outcome["plan_directory"] = str(execution_root / "plan" / "admitted")
         if (execution_root / "plan" / "admitted").is_dir() or (execution_root / "run" / "operator-dag-invocation.json").is_file():
-            return _continue_workspace(_arguments(args, execution_id=allocation["execution_id"]), initial_outcome=outcome)
+            return _continue_workspace(
+                _arguments(args, execution_id=allocation["execution_id"]),
+                initial_outcome=outcome, config=config,
+            )
         _save_continuation(execution_root, outcome, args)
         stage = "admit"
         pending_plan = execution_root / "plan" / ".admitted.tmp"
@@ -143,22 +117,22 @@ def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[
         resource_summary = research_package._declared_resource_summary(prepared, prepared.registry)
         resource_facts = {"checks": {"resources": resource_summary}}
         outcome["resource_advice"] = _resource_advice(resource_facts, args)
-        outcome["resource_forecast"] = _resource_forecast(resource_facts, args)
-        print("资源建议: " + json.dumps(outcome["resource_forecast"], ensure_ascii=False), file=sys.stderr)
+        outcome["resource_forecast"] = _resource_forecast(resource_facts, options)
+        _emit_resource_forecast(args, outcome["resource_forecast"])
         outcome["plan_directory"] = admission["output"]
         stages[stage] = "pass"
         _save_continuation(execution_root, outcome, args)
         stage = "run"
 
-        def run_with_diagnostics(runtime_args):
+        def run_with_diagnostics(runtime_args, *, runtime_options):
             args.run_root = runtime_args.run_root
-            return research_run._execute(runtime_args, prepared_plan=prepared)
+            return research_run._execute(runtime_args, prepared_plan=prepared, runtime_options=runtime_options)
 
-        run = run_workspace_execution(
-            config.root, execution_id=allocation["execution_id"],
+        run = _run_workspace_execution(
+            config, execution_id=allocation["execution_id"],
             plan=admission["output"], data_db=args.data_db, clock=clock,
             root_seed=root_seed, handler=run_with_diagnostics,
-            **{name: getattr(args, name, None) for name in _RUNTIME_OPTIONS},
+            runtime_options=options,
         )
         _accept_run(outcome, run, execution_root)
         stages[stage] = "pass"
@@ -239,9 +213,11 @@ def _validate_result(outcome):
         raise WorkspaceError("接续 Result 身份与原执行不一致")
 
 
-def _continue_workspace(args, *, initial_outcome=None):
+def _continue_workspace(args, *, initial_outcome=None, config=None):
     """只按显式 execution 和正式主链产物接续。"""
-    context = workspace_execution_context(args.workspace, args.execution_id)
+    if config is None:
+        config = load_workspace(args.workspace)
+    context = _workspace_execution_context(config, args.execution_id)
     execution_root = Path(context["execution_root"])
     pointer = execution_root / "continuation.json"
     if pointer.is_file():
@@ -253,7 +229,8 @@ def _continue_workspace(args, *, initial_outcome=None):
         outcome.pop("status", None)
         outcome.pop("next_command", None)
         outcome.pop("next_command_argv", None)
-        frozen = _arguments(args, **saved["arguments"])
+        recorded_args = Namespace(**saved["arguments"])
+        frozen = _arguments(args, **vars(recorded_args))
         frozen.workspace = args.workspace
     else:
         outcome = {
@@ -267,10 +244,10 @@ def _continue_workspace(args, *, initial_outcome=None):
         if plan.is_dir():
             outcome["plan_directory"] = str(plan)
         frozen = args
+        recorded_args = args
     stage = "run"
     try:
-        if outcome.get("resource_forecast"):
-            print("资源建议: " + json.dumps(outcome["resource_forecast"], ensure_ascii=False), file=sys.stderr)
+        _emit_resource_forecast(args, outcome.get("resource_forecast"))
         # Result 发布与导航记录之间中断时，以正式 finalizer 记录恢复显式位置。
         from research_pipeline.runtime.diagnostics import read_finalize_status
         finalized = read_finalize_status(execution_root / "run")
@@ -321,10 +298,10 @@ def _continue_workspace(args, *, initial_outcome=None):
                     raise WorkspaceError("运行目录非空但缺少正式 invocation；拒绝重新执行研究")
                 from .research_plan_store import load_operator_graph_research_plan
                 load_operator_graph_research_plan(target=outcome["plan_directory"])
-                run = run_workspace_execution(
-                    args.workspace, execution_id=args.execution_id, plan=outcome["plan_directory"],
+                run = _run_workspace_execution(
+                    config, execution_id=args.execution_id, plan=outcome["plan_directory"],
                     data_db=frozen.data_db, clock=context["clock"], root_seed=context["root_seed"],
-                    **{name: getattr(frozen, name, None) for name in _RUNTIME_OPTIONS},
+                    runtime_options=RuntimeOptions.from_namespace(recorded_args),
                 )
             else:
                 raise WorkspaceError("execution 尚无正式 plan、invocation 或 Result；拒绝猜测运行位置")
@@ -376,7 +353,16 @@ def _finish_execution(args, outcome, execution_root, *, continuing=False):
                 outcome["claim_level"] = report["claim_level"]
             stages[stage] = "pass"
         outcome["status"] = "succeeded"
-        outcome["next_action"] = "阅读本次 report_path；比较研究时使用本次 result_directory 与 result_store。"
+        html_suggestion = _lean_html_report_suggestion(
+            outcome.get("result_directory"),
+            outcome.get("result_store"),
+            execution_root,
+        )
+        if html_suggestion:
+            outcome.update(html_suggestion)
+            outcome["next_action"] = "阅读本次 report_path，或运行下一条命令生成 LEAN 交互 HTML 报告；比较研究时使用本次 result_directory 与 result_store。"
+        else:
+            outcome["next_action"] = "阅读本次 report_path；比较研究时使用本次 result_directory 与 result_store。"
         _save_continuation(execution_root, outcome, args)
         return outcome
     except Exception as exc:
@@ -388,17 +374,45 @@ def _finish_execution(args, outcome, execution_root, *, continuing=False):
         raise
 
 
+def _emit_resource_forecast(args, forecast) -> None:
+    """机器 JSON/摘要模式已在返回体携带资源事实，避免向 stderr 倾倒重复 JSON。"""
+    if not forecast or getattr(args, "json", False) or getattr(args, "summary", False):
+        return
+    if forecast.get("shortages"):
+        print("资源建议: " + json.dumps(forecast, ensure_ascii=False), file=sys.stderr)
+
+
+def _lean_html_report_suggestion(result_directory, result_store, execution_root: Path) -> dict[str, object]:
+    """仅读取正式控制文件判断是否为唯一 LEAN 仿真结果，是则给出简写 HTML 报告命令。"""
+    if not result_directory:
+        return {}
+    try:
+        from research_pipeline.evidence.lean_report import build_default_lean_report_request
+        from research_pipeline.results.delivery import inspect_result_bundle
+
+        bundle = inspect_result_bundle(result_directory, result_store=result_store)
+        build_default_lean_report_request(bundle)
+    except Exception:
+        return {}
+    return command_suggestion(
+        "python", "-m", "research_pipeline", "report",
+        "--result", str(result_directory),
+        "--output", str(execution_root / "report.html"),
+        "--format", "html",
+    )
+
+
 def _resource_forecast(lint, args):
     """记录可观察事实和预算差额，不将声明上限冒充峰值估计。"""
     nodes = lint.get("checks", {}).get("resources", {}).get("nodes", [])
-    capacity = research_run._runtime_resource_capacity(args)
+    options = RuntimeOptions.from_namespace(args)
+    capacity = research_run._runtime_resource_capacity(options)
     limits = {
         "memory_bytes": capacity.memory_bytes,
         "temp_bytes": capacity.temp_bytes,
         "cpu_slots": capacity.cpu_slots,
-        "process_slots": (getattr(args, "resource_process_slots", None)
-                          if getattr(args, "resource_state_dir", None)
-                          else research_run._local_process_slots(args)),
+        "process_slots": (options.resource_process_slots if options.resource_state_dir
+                          else research_run._local_process_slots(options)),
     }
     shortages = []
     for node in nodes:
@@ -407,9 +421,9 @@ def _resource_forecast(lint, args):
             if limit is not None and declared is not None and declared > limit:
                 shortages.append({"node_id": node["node_id"], "dimension": dimension, "declared": declared, "capacity": limit})
     archive = {"status": "unknown", "bytes": None, "reason": "未提供输入归档；数据库规模不作猜测"}
-    if getattr(args, "input_snapshot_manifest", None):
+    if options.input_snapshot_manifest:
         from research_pipeline.data_plane.archived_inputs import load_archived_input_manifest
-        manifest = load_archived_input_manifest(args.input_snapshot_manifest)
+        manifest = load_archived_input_manifest(options.input_snapshot_manifest)
         files = set()
         for entry in manifest["requests"].values():
             reference = entry["reference"]

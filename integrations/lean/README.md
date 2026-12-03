@@ -95,11 +95,11 @@ run 的内存、CPU、运行临时空间、进程及节点时限沿用原包声�
 
 安装冻结与内容检查使用固定四路文件读取，仍逐个计算实际内容并按文件名排序交付身份。不使用文件大小或修改时间替代内容检查。
 
-正式结果为同一 `research.lean-simulation.v4` 工件的 orders、intents、daily、trace、fills、positions、account_events、lifecycle 八张执行表，以及金融指标表 metrics。HTML报告请求使用 `lean-research-report-v2` 并绑定九表，字段与期货收益口径见[期货结果合同](../../docs/lean-futures-results.md)。行情、规则和公司行动保留在准入输入及运行依赖中，Result 不再复制这些输入。
+正式结果为同一 `research.lean-simulation.v4` 工件的 orders、intents、daily、trace、fills、positions、account_events、lifecycle 八张执行表，以及金融指标表 metrics。HTML报告请求使用 `lean-research-report-v2` 并绑定九表，字段与期货收益口径见[期货结果合同](../../docs/lean-spot-and-futures.md#lean-futures-results)。行情、规则和公司行动保留在准入输入及运行依赖中，Result 不再复制这些输入。
 
 原Feature源表单独保留，schema为`research.lean-signal-source.v1`。收益、风险、换手、费用与交易数量进入正式指标及报告。报告直接读取Result。
 
-HTML请求与执行边界见[执行合同](../../docs/lean-execution.md)和[引擎接口](engine/README.md)。
+HTML请求与执行边界见[执行合同](../../docs/lean-spot-and-futures.md#lean-execution)和[引擎接口](engine/README.md)。
 
 ## 计时和交付
 

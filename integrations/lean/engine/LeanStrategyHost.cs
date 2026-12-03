@@ -251,10 +251,12 @@ public sealed partial class LeanStrategyHost
 
     public bool IsNativeInstrument(Symbol symbol) => _codes.ContainsKey(symbol);
 
+    internal ChinaRule ResolveSpotRule(Symbol symbol, DateTime utc) => _spotRuleBook.Resolve(NativeCode(symbol), utc);
+
     internal NativeMarketLifecycle.SpotOrderRuleView SpotOrderRules(Symbol symbol)
     {
         var utc = _algorithm.UtcTime;
-        var rule = _spotRuleBook.Resolve(_codes[symbol], utc);
+        var rule = ResolveSpotRule(symbol, utc);
         rule.RequireVisibleReference(utc);
         return new(rule.PriceTickUnits / (decimal)Math.Pow(10, rule.PriceScale), rule.LowLimit, rule.HighLimit,
             rule.MarketProtectionRequired, rule.MarketOrderAllowed, rule.Paused, rule.SettlementDays,
@@ -304,7 +306,22 @@ public sealed partial class LeanStrategyHost
         _dayRows += count;
     }
 
-    public void OnOrderEvent(OrderEvent e)
+    internal string FormatSpotOrderMessage(OrderEvent e)
+    {
+        var message = e.Message;
+        if (IsFuture || e.Status != OrderStatus.Canceled || !IsNativeInstrument(e.Symbol)) return message;
+        var cancelTag = e.Ticket?.CancelRequest?.Tag;
+        if (cancelTag == ChinaAStockModels.BudgetRemainderCancelTag && string.IsNullOrWhiteSpace(message))
+            return cancelTag;
+        if (message?.Contains("expired", StringComparison.OrdinalIgnoreCase) != true) return message;
+        var block = Models.LastBlockingReason(e.OrderId);
+        return string.IsNullOrWhiteSpace(block) || message.Contains(block, StringComparison.Ordinal)
+            ? message : $"{message} [last_block: {block}]";
+    }
+
+    public void OnOrderEvent(OrderEvent e) => OnOrderEvent(e, FormatSpotOrderMessage(e));
+
+    internal void OnOrderEvent(OrderEvent e, string message)
     {
         if (IsFuture) { FutureOrderEvent(e); return; }
         Models.OnOrderEvent(e);
@@ -314,6 +331,9 @@ public sealed partial class LeanStrategyHost
             _filled[e.OrderId] = _filled.GetValueOrDefault(e.OrderId) + Math.Abs(e.FillQuantity);
             _spent[e.OrderId] = _spent.GetValueOrDefault(e.OrderId) + e.FillQuantity * e.FillPrice + e.OrderFee.Value.Amount;
         }
+        if (e.Status == OrderStatus.PartiallyFilled && e.FillQuantity > 0
+            && Models.IsBudgetRemainderBelowMinimum(_algorithm.Securities[e.Symbol], order, _algorithm.UtcTime))
+            Models.QueueBudgetRemainderCancel(order);
         _orders.WriteLine(JsonSerializer.Serialize(new {
             order_event_count=++_orderEventCount,
             order_id=e.OrderId, event_id=e.Id, instrument_id=_codes[e.Symbol], status=e.Status.ToString(),
@@ -321,13 +341,28 @@ public sealed partial class LeanStrategyHost
             order_quantity=order.Quantity, tag=order.Tag,
             limit_price=(order as LimitOrder)?.LimitPrice, stop_price=(order as StopMarketOrder)?.StopPrice,
             submitted_at=new DateTimeOffset(DateTime.SpecifyKind(order.Time,DateTimeKind.Utc)), at=Now,
-            quantity=e.FillQuantity, price=e.FillPrice, fee=e.OrderFee.Value.Amount, message=e.Message,
+            quantity=e.FillQuantity, price=e.FillPrice, fee=e.OrderFee.Value.Amount, message,
             cash=_algorithm.Portfolio.CashBook["CNY"].Amount,
             holding=_algorithm.Portfolio[e.Symbol].Quantity,
             budget_cny=(order.Properties as ChinaOrderProperties)?.BudgetCny
         }, JsonOptions));
         _orders.Flush();
         RecordSpotFill(e);
+    }
+
+    internal bool FlushBudgetRemainderCancels()
+    {
+        var submitted = false;
+        foreach (var id in Models.DrainBudgetRemainderCancels())
+        {
+            var order = _algorithm.Transactions.GetOrderById(id);
+            if (order == null || !order.Status.IsOpen() || order.Status == OrderStatus.CancelPending
+                || !Models.IsBudgetRemainderBelowMinimum(_algorithm.Securities[order.Symbol], order, _algorithm.UtcTime))
+                continue;
+            _algorithm.Transactions.CancelOrder(id, ChinaAStockModels.BudgetRemainderCancelTag);
+            submitted = true;
+        }
+        return submitted;
     }
 
 

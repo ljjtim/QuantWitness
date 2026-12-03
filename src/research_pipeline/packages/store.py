@@ -10,14 +10,19 @@ from importlib.resources import files
 from pathlib import Path
 import shutil
 import json
+import stat
 
 import yaml
+
+from research_pipeline.platform.canonical import dump_yaml_text, load_yaml_text
 
 from .models import LocalizationDecision, MetricContract, PackageClaimContract, PackageSource, ResearchPackage, ResearchPackageError, SourceProvenance
 from .constants import OPERATOR_GRAPH_BUILDER_ID
 
 
 PACKAGE_FILES = ("package.yaml", "sources/sources.yaml", "localization.yaml", "spec/research.yaml")
+SINGLE_PACKAGE_FILE = "research_package.yaml"
+_SINGLE_SECTIONS = dict(zip(PACKAGE_FILES, ("package", "sources", "localization", "spec")))
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,10 @@ class PackageDocuments:
     root: Path
     _payloads: Mapping[str, dict[str, object]]
     _errors: Mapping[str, str]
+
+    def raw_declaration(self, name: str) -> dict[str, object]:
+        """返回声明原文结构，写回方在修改前复制需要的部分。"""
+        return _load_yaml(self.root, name, documents=self)
 
     def declaration(self, root: Path, name: str) -> dict[str, object]:
         """读取本次解析的声明，按文件合同补齐省略项。"""
@@ -73,12 +82,51 @@ def read_package_documents(root: str | Path) -> PackageDocuments:
     """各文件只解析一次，保留所有读取错误供 lint 聚合。"""
     directory = Path(root).resolve()
     payloads, errors = {}, {}
+    if package_declaration_files(directory) == (SINGLE_PACKAGE_FILE,):
+        payload = _load_yaml(directory, SINGLE_PACKAGE_FILE)
+        _exact(payload, set(_SINGLE_SECTIONS.values()), SINGLE_PACKAGE_FILE)
+        for name, section in _SINGLE_SECTIONS.items():
+            part = payload[section]
+            expected = list if section in {"sources", "localization"} else dict
+            if not isinstance(part, expected):
+                kind = "列表" if expected is list else "映射"
+                raise ResearchPackageError(f"{SINGLE_PACKAGE_FILE} 的 {section} 必须是{kind}")
+            payloads[name] = ({"sources": part} if section == "sources" else
+                              {"decisions": part} if section == "localization" else part)
+        return PackageDocuments(directory, MappingProxyType(payloads), MappingProxyType(errors))
     for name in PACKAGE_FILES:
         try:
             payloads[name] = _load_yaml(directory, name)
         except ResearchPackageError as exc:
             errors[name] = str(exc)
     return PackageDocuments(directory, MappingProxyType(payloads), MappingProxyType(errors))
+
+
+def package_declaration_files(root: Path) -> tuple[str, ...]:
+    single = root / SINGLE_PACKAGE_FILE
+    if single.exists() or single.is_symlink():
+        if any((root / name).exists() or (root / name).is_symlink() for name in PACKAGE_FILES):
+            raise ResearchPackageError("不能同时存在 research_package.yaml 和四文件拆分声明，请只保留一种布局")
+        return (SINGLE_PACKAGE_FILE,)
+    return PACKAGE_FILES
+
+
+def _pack_single_document(payloads):
+    return dict(zip(_SINGLE_SECTIONS.values(), (
+        payloads["package.yaml"], payloads["sources/sources.yaml"]["sources"],
+        payloads["localization.yaml"]["decisions"], payloads["spec/research.yaml"],
+    )))
+
+
+def package_document_updates(
+    root: Path, changes: Mapping[str, dict[str, object]], *, documents: PackageDocuments,
+) -> Mapping[str, dict[str, object]]:
+    """将逻辑声明的更新映射到当前布局中的实际文件。"""
+    if package_declaration_files(root) == PACKAGE_FILES:
+        return changes
+    payloads = {name: documents.raw_declaration(name) for name in PACKAGE_FILES}
+    payloads.update(changes)
+    return {SINGLE_PACKAGE_FILE: _pack_single_document(payloads)}
 
 
 def load_research_package(root: str | Path, *, documents: PackageDocuments | None = None) -> ResearchPackage:
@@ -90,7 +138,7 @@ def load_research_package(root: str | Path, *, documents: PackageDocuments | Non
     localization_payload = documents.declaration(directory, "localization.yaml")
     spec_payload = documents.declaration(directory, "spec/research.yaml")
     _exact(package, _PACKAGE_KEYS, "package.yaml")
-    if package.get("builder_id") == OPERATOR_GRAPH_BUILDER_ID:
+    if package.get("builder_id") == OPERATOR_GRAPH_BUILDER_ID or package_declaration_files(directory) == (SINGLE_PACKAGE_FILE,):
         _validate_declarative_layout(directory)
     _exact(source_payload, {"sources"}, "sources/sources.yaml")
     _exact(localization_payload, {"decisions"}, "localization.yaml")
@@ -127,7 +175,7 @@ def _load_minute_scopes(directory, spec):
         raise ResearchPackageError(f"分钟列式输入无效: {exc}") from exc
 
 
-def initialize_research_package(destination: str | Path) -> Path:
+def initialize_research_package(destination: str | Path, *, single_file: bool = False) -> Path:
     """从安装包资源原子初始化，目标存在时失败关闭。"""
     target = Path(destination).resolve()
     if target.exists():
@@ -137,7 +185,11 @@ def initialize_research_package(destination: str | Path) -> Path:
         raise ResearchPackageError("ResearchPackage 临时目录已存在")
     temporary.mkdir(parents=True)
     try:
-        for relative_path, content in default_research_package_template().items():
+        template = default_research_package_template()
+        if single_file:
+            combined = _pack_single_document({name: load_yaml_text(content) for name, content in template.items()})
+            template = {SINGLE_PACKAGE_FILE: dump_yaml_text(combined)}
+        for relative_path, content in template.items():
             output = (temporary / relative_path).resolve()
             output.relative_to(temporary)
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -150,12 +202,13 @@ def initialize_research_package(destination: str | Path) -> Path:
     return target
 
 
-def validate_research_package_layout(root: str | Path) -> None:
-    """只校验草稿的四份声明文件及目录；正式内容由严格 loader 校验。"""
+def validate_research_package_layout(root: str | Path, *, documents: PackageDocuments | None = None) -> None:
+    """校验草稿布局与声明格式，正式内容由严格加载器校验。"""
     directory = Path(root).resolve()
     _validate_declarative_layout(directory)
-    for relative_path in PACKAGE_FILES:
-        _load_yaml(directory, relative_path)
+    documents = documents if documents is not None else read_package_documents(directory)
+    for name in PACKAGE_FILES:
+        _load_yaml(directory, name, documents=documents)
 
 
 def default_research_package_template() -> Mapping[str, str]:
@@ -173,14 +226,13 @@ def _load_yaml(root: Path, relative_path: str, *, documents: PackageDocuments | 
         if relative_path in documents._errors:
             raise ResearchPackageError(documents._errors[relative_path])
         return documents._payloads[relative_path]
-    path = (root / relative_path).resolve()
+    path = root / relative_path
     try:
-        path.relative_to(root)
+        if _is_link(path):
+            raise ResearchPackageError("声明式 ResearchPackage 不允许符号链接或 junction")
+        path.resolve().relative_to(root)
         text = path.read_text(encoding="utf-8")
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError:
-            payload = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        payload = load_yaml_text(text)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         raise ResearchPackageError(f"无法读取 {relative_path}") from exc
     if not isinstance(payload, dict):
@@ -189,13 +241,22 @@ def _load_yaml(root: Path, relative_path: str, *, documents: PackageDocuments | 
 
 
 def _validate_declarative_layout(root: Path) -> None:
-    allowed = {Path(item).as_posix() for item in PACKAGE_FILES} | {"README.md"}
+    allowed = set(package_declaration_files(root)) | {"README.md"}
     for path in root.rglob("*"):
-        if path.is_symlink():
+        if _is_link(path):
             raise ResearchPackageError("声明式 ResearchPackage 不允许符号链接或 junction")
         relative = path.relative_to(root)
         if path.is_file() and relative.as_posix() not in allowed and relative.parts[0] != "minute-scopes":
-            raise ResearchPackageError("声明式 ResearchPackage 只允许四个声明文件、README 和 minute-scopes 输入")
+            layout = "四个声明文件" if SINGLE_PACKAGE_FILE not in allowed else SINGLE_PACKAGE_FILE
+            raise ResearchPackageError(f"声明式 ResearchPackage 只允许{layout}、README 和 minute-scopes 输入")
+
+
+def _is_link(path: Path) -> bool:
+    info = path.lstat()
+    mount_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)
+    return stat.S_ISLNK(info.st_mode) or (
+        mount_tag != 0 and getattr(info, "st_reparse_tag", 0) == mount_tag
+    )
 
 
 def _typed_list(value: object, field: str) -> list[object]:

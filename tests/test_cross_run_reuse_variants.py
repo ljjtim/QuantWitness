@@ -451,12 +451,12 @@ def test_cross_run_checkpoint_is_copied_after_full_verification(tmp_path: Path, 
     )
     source_reads = []
     import research_pipeline.runtime.external_artifact as external_module
-    original_hash = external_module._sha256
+    original_hash = external_module.file_sha256
     def hash_file(path):
         if source in path.parents:
             source_reads.append(path)
         return original_hash(path)
-    monkeypatch.setattr(external_module, "_sha256", hash_file)
+    monkeypatch.setattr(external_module, "file_sha256", hash_file)
     reused = service._reuse_cross_run_checkpoint(
         node=node,
         expectation=expectation,

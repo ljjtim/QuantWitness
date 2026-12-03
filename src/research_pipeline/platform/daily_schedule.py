@@ -1,13 +1,31 @@
 """从冻结交易日历和已准入的证券日期键生成日频因果键批。"""
 from bisect import bisect_right
+from collections import defaultdict
 from collections.abc import Mapping
 from datetime import date, time
+from sys import getsizeof
 
 from .causal_time import CausalTimeContractError
 
 
 def schedule_requests(rule):
     return {rule[key] for key in ("membership_request_id", "presence_request_id") if key in rule}
+
+
+def collect_schedule_keys(batches, memory_bytes):
+    """在来源预算内将日期与证券批次整理为排程键。"""
+    keys = defaultdict(set)
+    instruments = {}
+    for batch in batches:
+        for day, code in zip(batch.column(0).to_pylist(), batch.column(1).to_pylist(), strict=True):
+            if type(day) is not date or not isinstance(code, str) or not code:
+                raise ValueError("排程键须为非空日期和证券代码")
+            keys[day].add(instruments.setdefault(code, code))
+        used = (getsizeof(keys) + getsizeof(instruments) + sum(map(getsizeof, instruments))
+                + sum(getsizeof(day) + getsizeof(group) for day, group in keys.items()))
+        if used + batch.nbytes > memory_bytes:
+            raise ValueError("日频排程证券日期键超过来源节点内存预算")
+    return {day.isoformat(): group for day, group in keys.items()}
 
 
 def validate_schedule(plan):

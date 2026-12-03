@@ -11,7 +11,7 @@ from .discovery import (
     evaluate_current_drift,
     require_approval,
 )
-from .declarative import DeclarativeCatalog, load_declarative_catalog, load_default_declarative_catalog
+from .declarative import DeclarativeCatalog, load_declarative_catalog
 from .models import (
     ApprovalDecision,
     CATALOG_CONTRACT_VERSION,
@@ -39,6 +39,7 @@ from .minute import (
 from .families import expand_field_family
 from .docs import render_catalog_docs
 from .compiler import COMPILER_VERSION, LOCK_FORMAT_VERSION, CatalogPreflight, CompiledCatalog, compile_catalog
+from .finance_audit import audit_cumulative_finance_semantics
 from .schema import catalog_schema_bundle, catalog_source_schema
 from .source_loader import load_contract_file, load_contract_payload
 from .validation import validate_contract_set
@@ -83,6 +84,7 @@ __all__ = [
     "PolicyContract",
     "TransformContract",
     "TransformDescriptor",
+    "audit_cumulative_finance_semantics",
     "build_transform_manifest",
     "catalog_schema_bundle",
     "catalog_source_schema",
@@ -93,7 +95,6 @@ __all__ = [
     "load_contract_file",
     "load_contract_payload",
     "load_declarative_catalog",
-    "load_default_declarative_catalog",
     "evaluate_current_drift",
     "require_approval",
     "render_catalog_docs",

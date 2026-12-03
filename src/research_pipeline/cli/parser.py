@@ -8,6 +8,19 @@ from research_pipeline import __version__
 
 
 DESCRIPTION = "QuantWitness 量化研究主链；数据源只读，研究产物写入显式目录。"
+COMMAND_GUIDE = """常用研究主链（推荐日常使用）
+  catalog              编译数据目录、检查漂移和财报口径
+  workspace            初始化、执行、接续、查看状态和看板
+  report               从正式 Result 生成 Markdown、JSON 或 HTML
+  compare / export-result   比较两份 Result 或导出归档
+
+底层分步编排（脚本集成与调试）
+  package / run / resume / retry-node / inspect / rerun-from
+
+运维与机器发现
+  doctor / gc / capabilities / operator / artifact
+
+使用 quantwitness <命令> --help 查看参数。"""
 FINAL_COMMANDS = (
     "catalog", "package", "run", "resume", "retry-node", "inspect",
     "rerun-from", "report", "compare", "export-result", "doctor", "gc",
@@ -34,11 +47,12 @@ def _formal_worker_count(value: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="quantwitness", description=DESCRIPTION)
+    parser = argparse.ArgumentParser(prog="quantwitness", description=DESCRIPTION, epilog=COMMAND_GUIDE,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--version", action="version", version=f"QuantWitness {__version__}"
     )
-    commands = parser.add_subparsers(dest="command")
+    commands = parser.add_subparsers(dest="command", metavar="命令")
     _add_catalog(commands)
     _add_package(commands)
     _add_run(commands)
@@ -61,7 +75,7 @@ def _add_output_arguments(command: argparse.ArgumentParser, *, audit: bool = Fal
 
 
 def _add_catalog(commands: argparse._SubParsersAction) -> None:
-    catalog = commands.add_parser("catalog", help="编译、检查和发布数据目录")
+    catalog = commands.add_parser("catalog", description="编译、检查和发布数据目录")
     subcommands = catalog.add_subparsers(dest="catalog_command", required=True)
     discover = subcommands.add_parser("discover", help="只读发现物理 schema")
     discover.add_argument("--source-kind", choices=("duckdb", "parquet"), required=True)
@@ -90,6 +104,15 @@ def _add_catalog(commands: argparse._SubParsersAction) -> None:
     drift.add_argument("--environment", required=True)
     drift.add_argument("--binding-version", type=int, default=1)
     _add_output_arguments(drift)
+    audit_finance = subcommands.add_parser("audit-finance", help="只读抽样检查累计财报是否疑似误接单季度表")
+    audit_finance.add_argument("--release", "--catalog-lock", dest="release", required=True, help="已编译 Catalog Lock 目录")
+    audit_finance.add_argument("--source", "--data-db", dest="source", required=True, help="只读 DuckDB 数据库路径")
+    audit_finance.add_argument("--profile", default="source", help="Catalog source_profile")
+    audit_finance.add_argument("--environment", default="prod", help="Catalog environment")
+    audit_finance.add_argument("--dataset-id", action="append", help="仅检查指定数据集，可重复")
+    audit_finance.add_argument("--sample-instruments", type=int, default=100, help="每表最多抽样证券数")
+    audit_finance.add_argument("--lookback-years", type=int, default=2, help="从最新报告年向前回看的年数")
+    _add_output_arguments(audit_finance)
     docs = subcommands.add_parser("docs", help="从 lock 与 audit 生成文档")
     docs.add_argument("--release", required=True)
     docs.add_argument("--output", required=True)
@@ -107,10 +130,11 @@ def _add_catalog(commands: argparse._SubParsersAction) -> None:
 
 
 def _add_package(commands: argparse._SubParsersAction) -> None:
-    package = commands.add_parser("package", help="声明式 ResearchPackage")
+    package = commands.add_parser("package", description="声明式 ResearchPackage")
     subcommands = package.add_subparsers(dest="package_command", required=True)
     init = subcommands.add_parser("init", help="从安装包模板初始化")
     init.add_argument("destination")
+    init.add_argument("--single-file", action="store_true", help="生成单文件 research_package.yaml")
     _add_output_arguments(init)
     variants = subcommands.add_parser(
         "expand-variants",
@@ -165,7 +189,7 @@ def _add_admission_arguments(
 
 
 def _add_run(commands: argparse._SubParsersAction) -> None:
-    run = commands.add_parser("run", help="只读取数并执行完整合同 DAG")
+    run = commands.add_parser("run", description="只读取数并执行完整合同 DAG")
     run.add_argument("--plan", required=True, help="package admit 生成的计划目录")
     run.add_argument("--data-db", help="显式只读 DuckDB")
     run.add_argument("--input-snapshot-manifest", help="显式封存输入清单；与数据库来源互斥")
@@ -202,17 +226,17 @@ def _add_run(commands: argparse._SubParsersAction) -> None:
 
 def _add_runtime(commands: argparse._SubParsersAction) -> None:
     for name in ("resume", "retry-node"):
-        command = commands.add_parser(name, help=f"统一运行时 {name}")
+        command = commands.add_parser(name, description=f"统一运行时 {name}")
         command.add_argument("--run-root", required=True)
         if name == "retry-node":
             command.add_argument("--node", required=True)
         _add_output_arguments(command, audit=True)
-    inspect = commands.add_parser("inspect", help="检查统一运行时状态")
+    inspect = commands.add_parser("inspect", description="检查统一运行时状态")
     inspect.add_argument("--run-root", required=True)
     _add_output_arguments(inspect)
     rerun = commands.add_parser(
         "rerun-from",
-        help="从正式父运行的指定节点创建独立 child run",
+        description="从正式父运行的指定节点创建独立 child run",
     )
     rerun.add_argument("--run-root", required=True, help="父 run root")
     rerun.add_argument("--output-run-root", required=True)
@@ -293,7 +317,10 @@ def _add_runtime_resource_arguments(command: argparse.ArgumentParser) -> None:
 
 def _add_result_delivery(commands: argparse._SubParsersAction) -> None:
     for name in ("report", "export-result"):
-        command = commands.add_parser(name, help="直接消费 Result 生成报告或导出结果")
+        command = commands.add_parser(name, description="直接消费 Result 生成报告或导出结果",
+                                      epilog=("LEAN 示例\n  python -m research_pipeline report --result <result_dir> "
+                                              "--output report.html --format html") if name == "report" else None,
+                                      formatter_class=argparse.RawDescriptionHelpFormatter)
         command.add_argument("--result", required=True)
         command.add_argument("--result-store")
         command.add_argument("--package", help="按声明核对 Result 的研究包、指标与结论范围")
@@ -303,9 +330,11 @@ def _add_result_delivery(commands: argparse._SubParsersAction) -> None:
         else:
             command.add_argument("--output")
             command.add_argument("--format", choices=("markdown", "json", "html"), default="markdown")
-            command.add_argument("--request", help="Qlib HTML 报告 JSON/YAML 请求；HTML 必填")
+            command.add_argument("--request", help="HTML 报告 JSON/YAML 请求，单一 LEAN 结果可省略")
+            command.add_argument("--max-rows", type=int, help="默认 LEAN HTML 报告行数上限，默认 200 万")
+            command.add_argument("--memory-mb", type=int, help="默认 LEAN HTML 报告内存上限，单位 MiB，默认 512")
         _add_output_arguments(command)
-    compare = commands.add_parser("compare", help="比较两份 Result")
+    compare = commands.add_parser("compare", description="比较两份 Result")
     compare.add_argument("--left-result", required=True)
     compare.add_argument("--right-result", required=True)
     compare.add_argument("--left-result-store")
@@ -318,11 +347,11 @@ def _add_result_delivery(commands: argparse._SubParsersAction) -> None:
 
 
 def _add_operations(commands: argparse._SubParsersAction) -> None:
-    doctor = commands.add_parser("doctor", help="只读检查当前 Runtime run 和扩展注册")
+    doctor = commands.add_parser("doctor", description="只读检查当前 Runtime run 和扩展注册")
     doctor.add_argument("--run-root", action="append", default=[])
     doctor.add_argument("--lean-home", action="append", default=[], help="按冻结凭证完整核验本地 LEAN 安装")
     _add_output_arguments(doctor, audit=True)
-    gc = commands.add_parser("gc", help="研究工件垃圾回收；默认 dry-run")
+    gc = commands.add_parser("gc", description="研究工件垃圾回收，默认 dry-run")
     gc.add_argument("--root", required=True)
     gc.add_argument("--ttl-seconds", type=int, required=True)
     gc.add_argument("--now-ns", type=int)
@@ -331,12 +360,12 @@ def _add_operations(commands: argparse._SubParsersAction) -> None:
 
 
 def _add_capabilities(commands: argparse._SubParsersAction) -> None:
-    capability = commands.add_parser("capabilities", help="只读输出机器能力清单")
+    capability = commands.add_parser("capabilities", description="只读输出机器能力清单")
     capability.add_argument("--format", choices=("text", "json"), default="text")
 
 
 def _add_machine_discovery(commands: argparse._SubParsersAction) -> None:
-    operator = commands.add_parser("operator", help="从正式 OperatorDefinition 清单发现算子")
+    operator = commands.add_parser("operator", description="从正式 OperatorDefinition 清单发现算子")
     operator_commands = operator.add_subparsers(dest="operator_command", required=True)
     operator_list = operator_commands.add_parser("list")
     operator_list.add_argument("--format", choices=("json", "text"), default="text")
@@ -372,7 +401,7 @@ def _add_machine_discovery(commands: argparse._SubParsersAction) -> None:
     operator_build.add_argument("--output", required=True, help="bundle 内容寻址目录的父目录")
     operator_build.add_argument("--format", choices=("json", "text"), default="text")
 
-    artifact = commands.add_parser("artifact", help="从算子端口合同发现 Artifact")
+    artifact = commands.add_parser("artifact", description="从算子端口合同发现 Artifact")
     artifact_commands = artifact.add_subparsers(dest="artifact_command", required=True)
     artifact_describe = artifact_commands.add_parser("describe")
     artifact_describe.add_argument("artifact_type")
@@ -381,19 +410,26 @@ def _add_machine_discovery(commands: argparse._SubParsersAction) -> None:
 
 
 def _add_workspace(commands: argparse._SubParsersAction) -> None:
-    workspace = commands.add_parser("workspace", help="个人 Research Workspace v1 编排与 Git 隔离")
-    subcommands = workspace.add_subparsers(dest="workspace_command", required=True)
+    workspace = commands.add_parser(
+        "workspace", description="个人 Research Workspace v1 编排与 Git 隔离",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="日常研究先用 workspace init，再用 workspace execute。\n"
+               "用 inspect 查看 execution，用 dashboard 查看结果。\n"
+               "底层分步控制为 allocate / rebuild-index / run / resume / retry-node。",
+    )
+    subcommands = workspace.add_subparsers(dest="workspace_command", required=True, metavar="子命令")
     init = subcommands.add_parser("init", help="初始化仓库外个人工作区")
     init.add_argument("root")
     init.add_argument("--workspace-id")
     init.add_argument("--allow-existing", action="store_true")
-    init.add_argument("--from-package", help="复制已填写的四份研究声明；目标必须不存在")
+    init.add_argument("--single-file", action="store_true", help="新建空白工作区时生成单文件 research_package.yaml")
+    init.add_argument("--from-package", help="复制已填写的研究包，支持单文件或四文件布局，目标必须不存在")
     init.add_argument("--parameter", action="append", default=[], help="替换模板已有节点参数：NODE.PARAM=JSON；须提供 --from-package")
     _add_output_arguments(init)
     validate = subcommands.add_parser("validate", help="只读检查工作区合同与 Git 危险文件")
     validate.add_argument("--workspace", required=True)
     _add_output_arguments(validate)
-    allocate = subcommands.add_parser("allocate", help="分配不可复用 execution 目录")
+    allocate = subcommands.add_parser("allocate", description="分配不可复用 execution 目录")
     allocate.add_argument("--workspace", required=True)
     allocate.add_argument("--clock", required=True)
     allocate.add_argument("--root-seed", type=int, required=True)
@@ -403,10 +439,10 @@ def _add_workspace(commands: argparse._SubParsersAction) -> None:
     inspect.add_argument("--workspace", required=True)
     inspect.add_argument("--execution")
     _add_output_arguments(inspect)
-    rebuild = subcommands.add_parser("rebuild-index", help="从 execution 投影重建导航索引")
+    rebuild = subcommands.add_parser("rebuild-index", description="从 execution 投影重建导航索引")
     rebuild.add_argument("--workspace", required=True)
     _add_output_arguments(rebuild)
-    run = subcommands.add_parser("run", help="把 execution 委托给现有 Research Pipeline run 服务")
+    run = subcommands.add_parser("run", description="把 execution 委托给现有 Research Pipeline run 服务")
     run.add_argument("--workspace", required=True)
     run.add_argument("--execution", required=True)
     _add_run_reuse_arguments(run)
@@ -424,11 +460,11 @@ def _add_workspace(commands: argparse._SubParsersAction) -> None:
     run.add_argument("--source-db", action="append", default=[])
     run.add_argument("--minute-data-root")
     _add_output_arguments(run, audit=True)
-    resume = subcommands.add_parser("resume", help="复用 execution 中已验证的 invocation/checkpoint")
+    resume = subcommands.add_parser("resume", description="复用 execution 中已验证的 invocation/checkpoint")
     resume.add_argument("--workspace", required=True)
     resume.add_argument("--execution", required=True)
     _add_output_arguments(resume, audit=True)
-    retry = subcommands.add_parser("retry-node", help="委托正式 Runtime 重试 execution 节点")
+    retry = subcommands.add_parser("retry-node", description="委托正式 Runtime 重试 execution 节点")
     retry.add_argument("--workspace", required=True)
     retry.add_argument("--execution", required=True)
     retry.add_argument("--node", required=True)

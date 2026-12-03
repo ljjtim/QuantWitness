@@ -8,6 +8,7 @@ from research_pipeline.catalog import (
     CompiledCatalog,
     DuckDBSourceInspector,
     ParquetSourceInspector,
+    audit_cumulative_finance_semantics,
     compile_catalog,
     load_declarative_catalog,
     render_catalog_docs,
@@ -36,6 +37,7 @@ def execute(args: argparse.Namespace) -> int:
         "validate": _validate,
         "compile": _compile,
         "drift": _drift,
+        "audit-finance": _audit_finance,
         "docs": _docs,
     }[args.catalog_command]
     return execute_guarded(args, handler)
@@ -145,6 +147,20 @@ def _drift(args: argparse.Namespace) -> dict[str, object]:
         "attestation": attestation.to_dict(),
         "attestation_hash": attestation.attestation_hash,
     }
+
+
+def _audit_finance(args: argparse.Namespace) -> dict[str, object]:
+    PathRolePolicy().validate(
+        {"release_input": args.release, "source_input": args.source},
+        read_only_roles=("release_input", "source_input"),
+    )
+    if args.sample_instruments < 1 or args.lookback_years < 1:
+        raise ValueError("抽样证券数和回看年数必须至少为 1")
+    return audit_cumulative_finance_semantics(
+        CompiledCatalog.load(args.release), database=args.source, source_profile=args.profile,
+        environment=args.environment, dataset_ids=args.dataset_id,
+        sample_instruments=args.sample_instruments, lookback_years=args.lookback_years,
+    )
 
 
 def _docs(args: argparse.Namespace) -> dict[str, object]:

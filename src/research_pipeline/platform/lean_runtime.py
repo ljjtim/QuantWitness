@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-
-from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, ExitStack
-from contextvars import ContextVar
 import csv
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
+import shutil
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from pathlib import Path, PurePosixPath
 
 from .directory_watch import watch_directory as _watch_installation
+from .lean_contract import LEAN_JSONL_FILES, LEAN_SUPPORT_PATHS
 from .validation import file_sha256 as _sha256
-
 
 LEAN_RUNTIME_VERSION = "research-lean-runtime-v3"
 # 中国市场规则、策略宿主、输入或成交行为发生变化时更新此版本。
@@ -475,6 +475,77 @@ def validate_lean_runtime(payload: object, verify_files: bool = True, *, strict:
             unchanged,
         )
     return values
+
+
+def copy_lean_support(root, staging):
+    """保留引擎实际产物；行情交接和运行过程文件不进入原生结果目录。"""
+    root, staging = Path(root), Path(staging)
+    for relative in LEAN_SUPPORT_PATHS:
+        source = root / Path(relative).relative_to("lean")
+        destination = staging / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+    excluded = set(LEAN_JSONL_FILES.values()) | {
+        "input.json", "native-bindings.json", "actions.json", "callback-events.jsonl",
+        "metadata", "strategy-source", "storage", "temp", "native-data", "input", "inputs", "evidence",
+    } | {str(Path(name).relative_to("lean")) for name in LEAN_SUPPORT_PATHS}
+    copied = []
+    for source in sorted(root.iterdir(), key=lambda item: item.name):
+        if source.name in excluded:
+            continue
+        if source.is_dir() and staging.resolve().is_relative_to(source.resolve()):
+            continue
+        destination = staging / "lean" / "native-output" / source.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, destination)
+        else:
+            shutil.copyfile(source, destination)
+        copied.append(source.name)
+    for name in ("strategy-source", "storage"):
+        source = root / name
+        if source.is_dir():
+            shutil.copytree(source, staging / "lean" / name)
+    manifest = {
+        "version": "research-lean-native-support-v1",
+        "native_output": copied,
+        "algorithm_source": "lean/strategy-source" if (root / "strategy-source").is_dir() else None,
+        "object_store": "lean/storage" if (root / "storage").is_dir() else None,
+    }
+    (staging / "lean" / "native-support.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return manifest
+
+
+_open_readers = set()
+_shutdown_registered = False
+
+
+def _release_duckdb_module():
+    # Python.NET 关闭时不执行 Py_Finalize。此时仍持有 GIL，释放绑定提供的模块清理对象。
+    import sys
+    for name in ("duckdb", "_duckdb"):
+        module = sys.modules.get(name)
+        if module is not None:
+            vars(module).pop("_clean_default_connection", None)
+
+
+def _shutdown_readers():
+    global _shutdown_registered
+    try:
+        for reader in tuple(_open_readers):
+            reader.close()
+    finally:
+        _shutdown_registered = False
+        _release_duckdb_module()
+
+
+def register_pit_shutdown():
+    global _shutdown_registered
+    if not _shutdown_registered:
+        from Python.Runtime import PythonEngine
+        PythonEngine.AddShutdownHandler(PythonEngine.ShutdownHandler(_shutdown_readers))
+        _shutdown_registered = True
 
 
 __all__ = [

@@ -2,8 +2,8 @@
 import json
 
 from research_pipeline.platform.lean_contract import LEAN_SUPPORT_PATHS
-from research_pipeline.platform.lean_native_support import copy_lean_support
-from research_pipeline.platform.lean_result_projection import lean_trade_totals
+from research_pipeline.platform.lean_runtime import copy_lean_support
+from research_pipeline.platform.lean_contract import lean_trade_totals
 
 
 def test_native_outputs_charts_object_store_and_algorithm_are_preserved(tmp_path):

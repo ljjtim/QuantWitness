@@ -1,6 +1,7 @@
 """现货金融场景直接使用原生订阅、History和订单。"""
 from AlgorithmImports import *
 from QuantConnect.Configuration import Config
+from QuantWitness.Lean.China import ChinaOrderProperties
 from QuantWitness.Lean.Research import NativeMarketLifecycle
 from QuantWitness.LeanInput import ResearchTradeBar
 from System import Decimal as ClrDecimal
@@ -31,6 +32,36 @@ class NativeFixture(QCAlgorithm):
         if self.params['scenario']=='changed_fee_model':
             self.securities[self.symbol].set_fee_model(ConstantFeeModel(0))
             self.market_order(self.symbol, 100)
+            return
+        scenario = self.params['scenario']
+        if scenario in {'spot_expiry', 'budget_remainder', 'budget_fallback', 'budget_continues'}:
+            if now.date().isoformat() != '2021-10-08':
+                return
+            if now.strftime('%H:%M') == '09:31':
+                def submit(quantity, tag, budget=None, protection=None):
+                    properties = ChinaOrderProperties()
+                    properties.TimeInForce = TimeInForce.Day
+                    if protection is not None:
+                        properties.ProtectionPrice = ClrDecimal.Parse(str(protection))
+                    if budget is not None:
+                        properties.BudgetCny = ClrDecimal.Parse(str(budget))
+                    return self.market_order(self.symbol, quantity, asynchronous=True, tag=tag,
+                                             order_properties=properties)
+
+                if scenario == 'spot_expiry':
+                    self.events = [float(NativeMarketLifecycle.MarketProtectionPrice(self.symbol, True)),
+                                   float(NativeMarketLifecycle.MarketProtectionPrice(self.symbol, False)),
+                                   float(NativeMarketLifecycle.MarketProtectionPrice(self.symbol, True, 'cage', 200))]
+                    (self.root/'native-observations.json').write_text(json.dumps(self.events))
+                    submit(100, 'expiry-protected', protection=10)
+                    self.open_ticket = submit(100, 'manual-protected', protection=10)
+                else:
+                    submit(100, 'zero-budget', budget=500)
+                    submit(200, 'partial-budget', budget=1050 if scenario == 'budget_remainder' else 2050)
+            if scenario == 'spot_expiry' and now.strftime('%H:%M') == '09:33':
+                self.open_ticket.cancel('manual-cancel')
+            if scenario != 'spot_expiry' and now.strftime('%H:%M') == '09:34':
+                (self.root/'native-observations.json').write_text(NativeMarketLifecycle.AccountView())
             return
         if self.params['scenario']=='current_rules':
             if now.date().isoformat()=='2021-10-08' and now.strftime('%H:%M') in ('09:31','09:32'):

@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
-from research_pipeline.runtime.lean_minute_parquet import _encode_schedules
-from research_pipeline.runtime.lean_native_inputs import _calendar_events, _calendar_windows
+from research_pipeline.runtime.lean.market_io import _encode_schedules
+from research_pipeline.runtime.lean.native_data import _calendar_events, _calendar_windows
 from fixture_native_sources import daily_source, universe_target_sources
 from fixture_financial_scope import frozen_financial_day
 
@@ -104,8 +104,8 @@ def prepare_native_fixture(output, config, samples, *, universe_targets=False):
     if universe_targets:
         bindings.extend(universe_target_sources(fixture_inputs, binding, payload['dates']))
     clock={**payload,**settings,'end_at':end.isoformat()}
-    from research_pipeline.runtime.lean_native_inputs import _native_manifests
-    from research_pipeline.runtime.lean_strategy_inputs import _compact_execution_windows, _write_json
+    from research_pipeline.runtime.lean.native_data import _native_manifests
+    from research_pipeline.runtime.lean.inputs import _compact_execution_windows, _write_json
     native, direct = _native_manifests(clock, bindings, _calendar_events(clock), _calendar_windows(clock))
     _write_json(output / 'native-bindings.json', {'bindings': direct})
     payload['native_data'] = native

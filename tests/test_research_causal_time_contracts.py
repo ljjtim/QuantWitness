@@ -16,7 +16,7 @@ from research_pipeline.platform.causal_time import (
     validate_label_time_facts,
 )
 from research_pipeline.runtime import ExternalArtifactStore, RuntimeIntegrityError
-from research_pipeline.evidence.errors import EvidenceContractError
+from research_pipeline.evidence import EvidenceContractError
 
 
 def _at(day: int, hour: int = 15) -> datetime:

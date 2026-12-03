@@ -37,6 +37,7 @@ def _execute(args) -> dict[str, object]:
             allow_existing=args.allow_existing,
             from_package=getattr(args, "from_package", None),
             parameters=parameters,
+            single_file=getattr(args, "single_file", False),
         )
         return {"workspace_id": config.workspace_id, "root": str(config.root), "status": "initialized"}
     if args.workspace_command == "execute":

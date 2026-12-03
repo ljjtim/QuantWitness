@@ -255,8 +255,8 @@
     {
       "id": "evidence",
       "type": "backend",
-      "label": "分析与报告 evidence",
-      "sublabel": "AnalysisResult · 报告投影",
+      "label": "报告投影 evidence",
+      "sublabel": "lean_report · qlib_report",
       "pos": [
         360,
         1050
@@ -353,8 +353,8 @@
     {
       "id": "application",
       "type": "messagebus",
-      "label": "数据节点 application",
-      "sublabel": "grid_data · measurement",
+      "label": "应用编排 application",
+      "sublabel": "workspace · plan · grid_data",
       "pos": [
         70,
         480
@@ -594,9 +594,9 @@
       "dot": "emerald",
       "title": "框架核心与依赖边界",
       "items": [
-        "核心模块目录：cli、application、packages、catalog、data_plane、runtime、research、simulation、results、evidence、platform、domain、operations、extensions",
+        "核心 Python 模块（13 个）：cli、application、packages、catalog、data_plane、runtime、research、results、evidence、platform、domain、operations、extensions；原生交易执行由 runtime/lean 与 integrations/lean/engine 承担",
         "research 提供因子、模型和统计；Qlib 提供日频处理器与模型，训练、选择和 holdout 由主链约束",
-        "simulation 与 domain 提供当前金融类型、账户与市场规则；股票和 ETF 日线 / 1m 策略经 integrations/lean 执行",
+        "domain 定义交易、时段、公司行动与市场规则；中国股票、ETF 及人民币期货日线 / 1m 策略经 runtime/lean 与 integrations/lean 原生执行",
         "tools/framework_boundary.py 检查核心依赖边界；extensions/governance.py 管理项目扩展",
         "application/grid_data.py 组织数据节点；计划存储位于 application/research_plan_store.py",
         "Workspace 服务位于 workspace.py，流程在 application/workspace_flow.py；报告交付位于 application/result_delivery.py 与 application/report_output.py"
@@ -608,8 +608,8 @@
       "items": [
         "Catalog 从显式声明编译 Lock，准入检查物理绑定、漂移与 PIT；归档输入同样经过准入",
         "普通查询默认直接读取只读数据库或既有归档，只保存来源描述；--persist-inputs 才保存查询输入",
-        "ResultAssembler / ResultStore 原子发布正式结果；报告、比较、分析、导出与 Dashboard 直接消费 Result",
-        "evidence/result_analysis.py 生成 AnalysisResult，evidence/qlib_report.py 与 evidence/lean_report.py 提供报告投影",
+        "ResultAssembler / ResultStore 原子发布正式结果；报告、比较、导出与 Dashboard 直接消费 Result",
+        "evidence/qlib_report.py 与 evidence/lean_report.py 提供只读报告投影；唯一 LEAN 仿真表可省略 --request 直接生成 HTML 报告",
         "全部节点成功但 Result 未发布时，resume 只重试组装；报告失败保留 Result，仅重新报告"
       ]
     },
@@ -617,8 +617,8 @@
       "dot": "rose",
       "title": "适用范围",
       "items": [
-        "图保留 14 个核心模块和既有外部组件位置，展示 RD-Agent、Qlib 与 LEAN 接入",
-        "中国股票与 ETF 日线和一分钟策略由 LEAN 执行；金融类型中的期货口径不表示当前存在期货策略入口",
+        "图保留 13 个 Python 核心模块、LEAN 原生交易执行节点与外部组件，展示 RD-Agent、Qlib 与 LEAN 接入",
+        "中国股票、ETF 及人民币期货日线和一分钟策略由 LEAN 原生执行（期货支持双向四桶账户与夜盘，合约窗口须当前准入）",
         "分钟行情、特征与标签 interval_minutes 固定为 1；PIT、历史规则、标签与持久 holdout 约束继续执行"
       ]
     },

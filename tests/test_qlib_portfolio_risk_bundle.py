@@ -21,7 +21,7 @@ def test_risk_target_bundle_compiles_with_project_target_ports(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("optimizer.py", "extension.py"):
-        shutil.copyfile(root/"project_extensions/qlib_portfolio_risk"/name, source/name)
+        shutil.copyfile(root/"examples/qlib_risk/extension"/name, source/name)
     sys.path.insert(0, str(root/"examples/qlib_portfolio"))
     import prepare
     declaration = prepare.declaration("targets", [("selection", "research.model-selection.v2"), ("data", "data.columnar-bundle.v1")],

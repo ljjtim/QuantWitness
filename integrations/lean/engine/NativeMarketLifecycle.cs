@@ -54,6 +54,16 @@ public sealed class NativeMarketLifecycle : IResearchLifecycle
         return service._host.Models.CalculateQuantityForBudget(security, budgetCny, security.Price, service._algorithm.UtcTime);
     }
 
+    public static decimal? MarketProtectionPrice(Symbol symbol, bool isBuy, string mode = "price_limits", int cageBps = 200)
+    {
+        var service = ForCurrentRules(symbol, future: false);
+        var utc = service._algorithm.UtcTime;
+        var security = service._algorithm.Securities[symbol];
+        var rule = service._host.ResolveSpotRule(symbol, utc);
+        rule.RequireVisibleReference(utc);
+        return ChinaAStockModels.CalculateMarketProtectionPrice(rule, isBuy, security.Price, mode, cageBps);
+    }
+
     public sealed record SpotOrderRuleView(decimal PriceTick, decimal? LowerLimit, decimal? UpperLimit,
         bool MarketProtectionRequired, bool MarketOrderAllowed, bool Paused, int SettlementDays,
         QuantityGrid MarketBuy, QuantityGrid MarketSell, QuantityGrid LimitBuy, QuantityGrid LimitSell);
@@ -98,8 +108,9 @@ public sealed class NativeMarketLifecycle : IResearchLifecycle
         _recorder.Initialize();
         ((BrokerageTransactionHandler)parameters.TransactionHandler).NewOrderEvent += (_, value) =>
         {
-            if (_host.IsNativeInstrument(value.Symbol)) _host.OnOrderEvent(value);
-            _recorder.OnOrderEvent(value);
+            var message = _host.FormatSpotOrderMessage(value);
+            if (_host.IsNativeInstrument(value.Symbol)) _host.OnOrderEvent(value, message);
+            _recorder.OnOrderEvent(value, message);
         };
     }
 
@@ -150,6 +161,8 @@ public sealed class NativeMarketLifecycle : IResearchLifecycle
         }
         else
         {
+            while (host.FlushBudgetRemainderCancels())
+                service._setupParameters.TransactionHandler.ProcessSynchronousEvents();
             host.Actions.CompleteTimeStep(new DateTimeOffset(algorithm.UtcTime));
             if (host.ExecutionWindowEndsNow && service._closed.Add(algorithm.Time))
             {

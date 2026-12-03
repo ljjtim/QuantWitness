@@ -8,7 +8,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-ROOT = Path(__file__).resolve().parents[1] / 'project_extensions/qlib_portfolio_risk'
+ROOT = Path(__file__).resolve().parents[1] / 'examples/qlib_risk/extension'
 with pytest.MonkeyPatch.context() as imports:
     imports.syspath_prepend(str(ROOT))
     spec = importlib.util.spec_from_file_location('risk_extension', ROOT / 'extension.py')

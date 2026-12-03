@@ -209,7 +209,7 @@ python -m research_pipeline operator build --spec operator.yaml --source source 
 `output_root.write_batches(...)` 与 `write_state(chunks=...)` 提供单批 32 MiB 上限，
 父进程只接收 staging 提交描述。正式 Feature/Label 还需声明必填 JSON 参数
 `causal_plan`，由 package 冻结键批、来源与时间窗口，再由核心生成逐行时间事实；
-扩展只写键和值。完整合同见框架 `project_extensions/README.md`。
+扩展只写键和值。完整合同见框架 `EXTENSIONS.md`。
 """
 
 

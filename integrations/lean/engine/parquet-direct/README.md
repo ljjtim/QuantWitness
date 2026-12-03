@@ -10,7 +10,7 @@ Python 校对已准入的原始 Parquet 文件和页脚，按冻结日期与证�
 
 成功校验后，LEAN 在当前用户的 `%LOCALAPPDATA%/QuantWitness/minute-index-v1` 下保存月索引，供后续进程复用。索引保留物理行段及覆盖统计，原始价量继续按需读取。复用要求冻结文件路径、大小、修改时间、页脚行数和行组、选择范围、证券会话及执行口径一致。侧车缺失、损坏或无法读取时从原始文件重建；原始文件与本次冻结清单不符时终止。该目录属于可删除的工作缓存。
 
-内存缓存最多保留最近访问的两个自然月。字节额度按节点内存预算的三分之一计算，上限为 256 MiB。单月达到额度时淘汰较早使用的证券行情；History 可以按原冻结范围回载。运行目录的 `parquet-read.json` 中，`month_load_counts` 和 `source_rows_read` 记录实际校验的月份次数与扫描行数，`month_index_hits` 记录按月从侧车恢复索引的次数，`daily_selected_rows` 按分区去重汇总执行域逐日行数，`symbol_parquet_reads` 记录实际读取的证券明细批次与行数，`emitted_rows` 记录交付订阅和历史的行数。统计同时记录结束时驻留月份与记账缓存峰值。现货一分钟的 `rule_source_load_seconds` 记录规则源索引加载耗时，`rules_by_date` 记录当日实际构建规则时段数和规则校验、构建耗时。
+内存缓存最多保留最近访问的两个自然月。字节额度按节点内存预算的三分之一计算，上限为 2 GiB。单月达到额度时淘汰较早使用的证券行情；History 可以按原冻结范围回载。运行目录的 `parquet-read.json` 中，`month_load_counts` 和 `source_rows_read` 记录实际校验的月份次数与扫描行数，`month_index_hits` 记录按月从侧车恢复索引的次数，`daily_selected_rows` 按分区去重汇总执行域逐日行数，`symbol_parquet_reads` 记录实际读取的证券明细批次与行数，`emitted_rows` 记录交付订阅和历史的行数。统计同时记录结束时驻留月份与记账缓存峰值。现货一分钟的 `rule_source_load_seconds` 记录规则源索引加载耗时，`rules_by_date` 记录当日实际构建规则时段数和规则校验、构建耗时。
 
 日线、Universe 和事件绑定通过清单记录正式工件引用。引擎内的 Python 读取器使用原准入计划，只读查询 DuckDB 或读取已经存在的 Parquet 工件。日线金融检查按交易日通过整数缓冲区交给 C#。组合目标一次建立按证券访问的索引。算法可以通过 `read_fields(rows, binding_id)`、`read_field_groups(rows, binding_id)` 收取同一可见时点的字段，也可用单行 `ResearchData.Fields`。
 

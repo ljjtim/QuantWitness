@@ -7,7 +7,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from research_pipeline.platform.lean_execution_schema import (
+from research_pipeline.platform.lean_contract import (
     LEAN_EXECUTION_SCHEMAS,
     decode_lean_execution_row,
     encode_lean_execution_row,

@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="ChinaRuleBook.cs" />
     <InternalsVisibleTo Include="ParquetInput" />
+    <InternalsVisibleTo Include="QuantWitnessLeanHost" />
+    <InternalsVisibleTo Include="EngineContracts" />
     <Compile Include="ChinaOrderProperties.cs" />
     <Compile Include="ChinaAStockModels.cs" />
     <Compile Include="ChinaExecution.cs" />

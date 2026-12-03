@@ -46,10 +46,14 @@ from research_pipeline.runtime import (
 from research_pipeline.platform import canonical_json, typed_canonical_hash
 from research_pipeline.runtime.operator_runtime import OperatorRuntimeContext
 from research_pipeline.runtime.adapters.common import ResearchRunEnvironment
-from research_pipeline.runtime.adapters.minute_adjustment import _actions_in_applicable_range, _etf_action_rows, _temporal_corporate_action_rows
+from research_pipeline.runtime.adapters.minute_adjustment import _temporal_corporate_action_rows
 from research_pipeline.runtime.adapters.minute_research import execute_research_features_intraday_v1, execute_research_labels_intraday_v1
 from research_pipeline.runtime.adapters.minute_data import execute_research_observation_minute_bars_v1
 from research_pipeline.data_plane import build_adjustment_factor_snapshot
+from research_pipeline.data_plane.minute_adjustment import (
+    actions_in_applicable_range,
+    normalize_etf_action_rows,
+)
 from research_pipeline.domain import CorporateAction
 from research_pipeline.runtime.operator_definitions import build_mainline_operator_manifest
 from research_pipeline.runtime.operator_registry import (
@@ -76,12 +80,12 @@ def test_action_effective_time_uses_datetime_half_open_range() -> None:
         cash_per_share_microunits=100_000,
     )
 
-    included, times = _actions_in_applicable_range(
+    included, times = actions_in_applicable_range(
         (action,),
         applicable_start=datetime(2024, 1, 2, 9, 31, tzinfo=zone),
         applicable_end=datetime(2024, 1, 5, 15, 1, tzinfo=zone),
     )
-    excluded, _ = _actions_in_applicable_range(
+    excluded, _ = actions_in_applicable_range(
         (action,),
         applicable_start=datetime(2024, 1, 2, 9, 31, tzinfo=zone),
         applicable_end=datetime(2024, 1, 5, 9, 31, tzinfo=zone),
@@ -95,7 +99,7 @@ def test_action_effective_time_uses_datetime_half_open_range() -> None:
 
 
 def test_etf_action_source_code_resolves_to_canonical_instrument_in_action_window() -> None:
-    rows = _etf_action_rows(
+    rows = normalize_etf_action_rows(
         ({
             "fld_etf_ca_id": 105192,
             "fld_etf_ca_code": "510300",
@@ -312,6 +316,7 @@ def _action_context():
 
 
 def test_stock_action_uses_announcement_despite_later_maintenance(monkeypatch) -> None:
+    from research_pipeline.data_plane.dataset_files import _TemporalBatch
     from research_pipeline.runtime.adapters import minute_adjustment as operator_adapters
 
     plan, dataset, row = _stock_action_history_fixture(
@@ -320,13 +325,13 @@ def test_stock_action_uses_announcement_despite_later_maintenance(monkeypatch) -
     monkeypatch.setattr(operator_adapters, "_columnar_request_dataset",
                         lambda *_args: (dataset, SimpleNamespace(), plan))
     times = []
-    scan = operator_adapters._TemporalBatch.iter_batches_at
+    scan = _TemporalBatch.iter_batches_at
 
     def batches_at(self, *, consumer_time, **kwargs):
         times.append(consumer_time)
         yield from scan(self, consumer_time=consumer_time, **kwargs)
 
-    monkeypatch.setattr(operator_adapters._TemporalBatch, "iter_batches_at", batches_at)
+    monkeypatch.setattr(_TemporalBatch, "iter_batches_at", batches_at)
     rows, _reference = _temporal_corporate_action_rows(
         _action_context(), "stock_corporate_actions", instrument_id="000001.XSHE",
         asset_class="cn_stock",

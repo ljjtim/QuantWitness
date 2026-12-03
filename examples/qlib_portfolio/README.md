@@ -57,7 +57,7 @@ python examples/qlib_portfolio/run.py --mode model --sequence-step-len 3 --outpu
 
 示例GRU、LSTM和Transformer使用CPU、单样本批次、两轮训练和原始收益标签，适合验证流程。模型参数可在准备阶段生成的研究包中按完整合同声明。序列选项当前仅支持`development`和`model`，不支持`portfolio`。
 
-通用序列模型合同见[序列模型说明](../../docs/walk_forward_model.md#序列模型与完整窗口)。
+通用序列模型合同见[序列模型说明](../../docs/qlib-modeling.md#walk_forward_model--序列模型与完整窗口)。
 
 示例串行运行显式声明16 GiB内存、4个CPU槽、10个进程槽和64 GiB临时空间。覆盖当前模型节点的准入预算。声明上限不代表实际占用。
 
@@ -77,7 +77,7 @@ python examples/qlib_portfolio/run.py --mode model --sequence-step-len 3 --outpu
 
 已有研究问题需要把全部旧账本根目录用重复的`--research-series-legacy-root <old-run-holdout-ledger目录>`列出，完整列表随request和design冻结。四阶段账本和系列暴露共同进入正式证据。新目录或改名不会解除同系列已登记暴露。`development`无需系列声明，不打开最终评价账本。
 
-系列目录、旧账本登记及恢复的完整合同见[研究系列与最终留出集](../../docs/holdout-series.md)。
+系列目录、旧账本登记及恢复的完整合同见[研究系列与最终留出集](../../docs/qlib-modeling.md#holdout-series)。
 
 ## 量价与选定Alpha因子
 
@@ -99,7 +99,7 @@ python examples/qlib_portfolio/run.py --mode development --factor-suite alpha360
 
 `--factor-suite`在prepare阶段冻结。恢复沿用原目录和原声明，不重新选择集合。单期限development/model与序列选项共用相同特征列合同。
 
-多期限组当前使用原冻结特征。自有行情启用集合时，input-config的columns必须补齐该集合所需的high/low/vwap/volume映射，对应字段须已在同一Catalog及归档准入。完整说明见[量价与选定Alpha口径](../../docs/qlib-factor-baselines.md)。
+多期限组当前使用原冻结特征。自有行情启用集合时，input-config的columns必须补齐该集合所需的high/low/vwap/volume映射，对应字段须已在同一Catalog及归档准入。完整说明见[量价与选定Alpha口径](../../docs/qlib-modeling.md#qlib-factor-baselines)。
 
 研究输出通常放在仓库外。需要把合成Result保存到仓库内工作目录时，另用`--resource-state-dir <resources目录>`显式提供仓库外的资源调度状态目录。该目录是普通锁与状态文件，恢复使用首次冻结的调用参数。
 
@@ -186,7 +186,7 @@ Python 准备接口 `prepare(root, mode="development", feature_expressions={"his
 
 价格离散度是收盘价的样本标准差（ddof=1）除以均价，不是收益率波动率。区间位置在最高价等于最低价时记为缺失。任一所需价格缺失、非有限或非正数，因子同样记为缺失。
 
-候选定义随包冻结，变化后必须创建新的研究变体。更多 Qlib 算子和 Alpha158/360 定义见[表达式说明](../../docs/qlib-expressions.md)。带提案与反思的运行入口见[因子研究循环](../../integrations/rdagent/docs/factor-research.md)。
+候选定义随包冻结，变化后必须创建新的研究变体。更多 Qlib 算子和 Alpha158/360 定义见[表达式说明](../../docs/qlib-modeling.md#qlib-expressions)。带提案与反思的运行入口见[因子研究循环](../../integrations/rdagent/docs/factor-research.md)。
 
 ## 金融口径
 
@@ -230,7 +230,7 @@ Copy-Item <模板输出目录>/input-config.json <自有输入配置.json>
 
 生成的`input-config.json`包含实际证券、日历、完整来源和本地化条目、金融配置及已生成Catalog/归档的绝对路径。保持内容不变时，可以直接作为合成研究输入。迁移自己的数据时，在配置副本中替换研究身份、批准的 Catalog 和归档清单。
 
-证券、实际交易日历、逻辑字段映射、来源和金融事实也须按真实输入填写。配置说明来源，不授予新数据语义批准。自己的归档仍需先按[Catalog与PIT准入](../../docs/catalog.md)完成准备和批准。
+证券、实际交易日历、逻辑字段映射、来源和金融事实也须按真实输入填写。配置说明来源，不授予新数据语义批准。自己的归档仍需先按[Catalog与PIT准入](../../docs/catalog-and-inputs.md#catalog)完成准备和批准。
 
 无需手写四份ResearchPackage YAML。
 

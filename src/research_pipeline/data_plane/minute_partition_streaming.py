@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import math
 from typing import Iterable, Iterator
@@ -28,25 +27,6 @@ _STOCK_MORNING_LAST = (11 * 60 + 30) * _MINUTE_MICROSECONDS
 _STOCK_AFTERNOON_FIRST = (13 * 60 + 1) * _MINUTE_MICROSECONDS
 _STOCK_AFTERNOON_LAST = 15 * 60 * _MINUTE_MICROSECONDS
 _STOCK_LIKE_ASSETS = frozenset(CANONICAL_ASSET_CLASSES) - {"cn_future"}
-
-
-@dataclass(frozen=True)
-class MinutePartitionQualityReceipt:
-    """一个月完整消费后形成的小型质量回执。"""
-
-    partition_key: str
-    observed_rows: int
-    observed_instrument_days: int
-    checked_columns: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "partition_key": self.partition_key,
-            "observed_rows": self.observed_rows,
-            "observed_instrument_days": self.observed_instrument_days,
-            "checked_columns": list(self.checked_columns),
-            "status": "pass",
-        }
 
 
 class VerifiedMinutePartitionStream:
@@ -91,13 +71,6 @@ class VerifiedMinutePartitionStream:
         )
         self._started = False
         self._completed = False
-        self._receipt: MinutePartitionQualityReceipt | None = None
-
-    @property
-    def receipt(self) -> MinutePartitionQualityReceipt:
-        if self._receipt is None:
-            raise ProviderExecutionError("分钟分区尚未完整消费")
-        return self._receipt
 
     def assert_complete(self) -> None:
         if not self._completed:
@@ -131,7 +104,6 @@ class VerifiedMinutePartitionStream:
         current_day: tuple[str, date] | None = None
         current_day_count = 0
         observed_days: set[tuple[str, date]] = set()
-        observed_rows = 0
 
         def finish_day() -> None:
             nonlocal current_day, current_day_count
@@ -144,7 +116,8 @@ class VerifiedMinutePartitionStream:
                         f"分钟分区 {code}/{trading_day.isoformat()} 必须恰好 240 根，"
                         f"实际 {current_day_count} 根"
                     )
-            observed_days.add(current_day)
+            if self.expected_instrument_days is not None:
+                observed_days.add(current_day)
             current_day = None
             current_day_count = 0
 
@@ -214,7 +187,6 @@ class VerifiedMinutePartitionStream:
                         current_day_count += int(stop - start)
                     previous_code = str(code_values[-1])
                     previous_dt_us = int(dt_us_values[-1])
-                    observed_rows += batch.num_rows
                 yield batch if names == columns else batch.select(list(columns))
                 continue
             for index in range(batch.num_rows):
@@ -229,7 +201,7 @@ class VerifiedMinutePartitionStream:
                     raise ProviderExecutionError(
                         "分钟分区必须按 code,dt 严格递增且不得重复"
                     )
-                trading_day = self._validate_session(code, dt_us)
+                trading_day = self._validate_future_session(code, dt_us)
                 day_key = (code, trading_day)
                 if current_day != day_key:
                     finish_day()
@@ -244,13 +216,12 @@ class VerifiedMinutePartitionStream:
                         raise ProviderExecutionError("分钟分区 volume 必须是有限非负数")
                 previous_code = code
                 previous_dt_us = dt_us
-                observed_rows += 1
             if names == columns:
                 yield batch
             else:
                 yield batch.select(list(columns))
         finish_day()
-        if observed_rows == 0:
+        if previous_code is None:
             raise ProviderExecutionError("分钟分区在批准范围内没有可消费行")
         if (
             self.expected_instrument_days is not None
@@ -261,17 +232,9 @@ class VerifiedMinutePartitionStream:
             raise ProviderExecutionError(
                 f"分钟分区标的日与日线键不一致；缺失={missing}，额外={unexpected}"
             )
-        self._receipt = MinutePartitionQualityReceipt(
-            self.partition.reference.partition_key,
-            observed_rows,
-            len(observed_days),
-            tuple(sorted(set(("code", "dt", *columns)))),
-        )
         self._completed = True
 
-    def _validate_session(self, code: str, dt_us: int) -> date:
-        if self.asset_class in _STOCK_LIKE_ASSETS:
-            return _validate_stock_like_completed_bar(dt_us)
+    def _validate_future_session(self, code: str, dt_us: int) -> date:
         instrument = self.session_instruments.get(code)
         if instrument is None or self.session_bundle is None:
             raise ProviderExecutionError(f"期货 session policy 未覆盖标的: {code}")
@@ -292,22 +255,4 @@ class VerifiedMinutePartitionStream:
         return session.trading_date
 
 
-def _validate_stock_like_completed_bar(dt_us: int) -> date:
-    day_us, time_us = divmod(dt_us, _DAY_MICROSECONDS)
-    in_morning = (
-        _STOCK_MORNING_FIRST <= time_us <= _STOCK_MORNING_LAST
-        and (time_us - _STOCK_MORNING_FIRST) % _MINUTE_MICROSECONDS == 0
-    )
-    in_afternoon = (
-        _STOCK_AFTERNOON_FIRST <= time_us <= _STOCK_AFTERNOON_LAST
-        and (time_us - _STOCK_AFTERNOON_FIRST) % _MINUTE_MICROSECONDS == 0
-    )
-    if not (in_morning or in_afternoon):
-        raise ProviderExecutionError("分钟 bar_end 不属于批准的股票 completed-bar 时段")
-    return (datetime(1970, 1, 1) + timedelta(days=day_us)).date()
-
-
-__all__ = [
-    "MinutePartitionQualityReceipt",
-    "VerifiedMinutePartitionStream",
-]
+__all__ = ["VerifiedMinutePartitionStream"]

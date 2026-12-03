@@ -47,6 +47,17 @@ def build_summary(
         summary["execution_status"] = _inspection_status(details)
     if command == "inspect":
         summary["node_errors"] = _node_errors(details)
+    if command == "catalog" and getattr(args, "catalog_command", None) == "audit-finance":
+        if "status" in details:
+            summary["audit_status"] = details["status"]
+        for source_key, summary_key in (
+            ("checked_datasets", "checked_dataset_count"),
+            ("skipped_datasets", "skipped_dataset_count"),
+            ("warnings", "warning_count"),
+        ):
+            items = details.get(source_key)
+            if isinstance(items, (list, tuple)):
+                summary[summary_key] = len(items)
     finalize = details.get("finalize")
     if isinstance(finalize, Mapping):
         summary["finalize_status"] = finalize.get("status")
@@ -146,6 +157,13 @@ def render_summary_text(
     for key, label in (("execution_status", "执行状态"),):
         if summary.get(key) is not None:
             lines.append(f"{label}: {summary[key]}")
+    if summary.get("audit_status") is not None:
+        lines.append(
+            f"财报体检: {summary['audit_status']} | "
+            f"已查 {summary.get('checked_dataset_count', 0)} 表 | "
+            f"跳过 {summary.get('skipped_dataset_count', 0)} 表 | "
+            f"告警 {summary.get('warning_count', 0)} 项"
+        )
     for key in (
         "execution_id", "execution_root", "execution_path", "result_id", "result_directory",
         "run_root", "output", "report_path",

@@ -3,7 +3,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from research_pipeline.evidence.errors import EvidenceContractError
+from research_pipeline.evidence import EvidenceContractError
 from research_pipeline.runtime import walk_forward_model_execution as execution
 from test_walk_forward_model_mainline import _write_input_artifact
 

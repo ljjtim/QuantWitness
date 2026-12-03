@@ -9,7 +9,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent / "qlib_portfolio"
-SOURCE = HERE.parents[1] / "project_extensions/qlib_portfolio_risk"
+SOURCE = HERE / "extension"
 sys.path.insert(0, str(BASE))
 import prepare as model_prepare  # noqa: E402
 

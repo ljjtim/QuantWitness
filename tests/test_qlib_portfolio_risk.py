@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1] / "project_extensions/qlib_portfolio_risk"
+ROOT = Path(__file__).resolve().parents[1] / "examples/qlib_risk/extension"
 with pytest.MonkeyPatch.context() as imports:
     imports.syspath_prepend(str(ROOT))
     import optimizer as risk_optimizer

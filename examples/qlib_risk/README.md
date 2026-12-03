@@ -44,7 +44,7 @@ python examples/qlib_risk/run.py --method inv --lean-home <完整LEAN安装目�
 
 目标证据保存于Result的risk_inputs、risk_optimization_results、risk_optimization_attempts与risk_constraint_residuals表。风险目标由生产优化器计算，LEAN引擎保存正式订单、意图、每日账户、策略轨迹和费用指标。生产指标定义保存在包内`spec/research.yaml`的`metric_definitions`，引用实际指标算法。完成以运行回执的`status=result_finalized`及正式Result为准。
 
-可用`--stage prepare|lint|admit|run|resume|report`分阶段执行。恢复使用原输出目录与原冻结声明，不重新传入系列参数。系列目录应独立于运行输出长期保留，详见[研究系列合同](../../docs/holdout-series.md)。
+可用`--stage prepare|lint|admit|run|resume|report`分阶段执行。恢复使用原输出目录与原冻结声明，不重新传入系列参数。系列目录应独立于运行输出长期保留，详见[研究系列合同](../../docs/qlib-modeling.md#holdout-series)。
 
 报告通过`report --result PATH --result-store ROOT`读取正式结果。Workspace成功输出`status=succeeded`、`result_directory`、`result_id`、`result_store`和`report_path`。
 

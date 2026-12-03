@@ -26,7 +26,7 @@ GitHub 的 HTML 文件页只显示源码，不能代替图册浏览。
 ## 概览与总体架构的区别
 
 总体概览按研究者的任务组织，不展开全部代码模块。
-总体架构保留 `catalog`、`packages`、`data_plane`、`application`、`runtime`、`research`、`domain`、LEAN 执行集成、`results`、`evidence`、`extensions`、`cli`、`operations`、`platform` 共 14 个模块，并标出外部输入、可选 AI 与算法组件。
+总体架构保留 `catalog`、`packages`、`data_plane`、`application`、`runtime`、`research`、`domain`、LEAN 原生交易执行集成（`runtime/lean` + `integrations/lean/engine`）、`results`、`evidence`、`extensions`、`cli`、`operations`、`platform` 共 14 项核心模块/组件（13 个 Python 核心包 + LEAN 原生执行），并标出外部输入、可选 AI 与算法组件。
 两张图对应不同阅读深度。
 
 ## RD-Agent 在哪
@@ -38,7 +38,7 @@ Qlib 位于计算层，提供模型、处理器和表达式。
 日线与一分钟策略统一由 LEAN 执行。
 金融规则、PIT 和资金约束在实际读取与状态转换处检查。
 算法正确性通过开发期手算、确定性案例及必要差分验收。
-详细模块职责见[架构与代码边界](../architecture.md)。
+详细模块职责见[架构与代码边界](../architecture-and-release.md#architecture)。
 
 ## 图的含义与边界
 
@@ -54,7 +54,7 @@ Qlib 位于计算层，提供模型、处理器和表达式。
 
 历史计划和checkpoint不能跨输入、实现或配置变化复用。
 最终holdout账本长期保留，失败不能重置已打开区间。
-具体恢复操作见[运行文档](../runtime.md)。
+具体恢复操作见[运行文档](../runtime-and-resources.md#runtime)。
 
 ## 函数与接口定位
 

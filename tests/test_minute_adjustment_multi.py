@@ -1,4 +1,5 @@
 """批量分钟复权的逐证券隔离、时点选择及正式工件交接。"""
+from synthetic_catalog_fixture import load_synthetic_compiled_catalog
 from contextlib import ExitStack
 from copy import deepcopy
 from datetime import date, datetime
@@ -20,7 +21,7 @@ from research_pipeline.runtime import ExternalArtifactStore, RuntimeNodeValue
 from research_pipeline.runtime.adapters import minute_adjustment as adapter
 from research_pipeline.runtime.adapters.common import ResearchRunEnvironment, _external_result
 from research_pipeline.runtime.adapters.minute_strategy_pit import strategy_snapshot_context
-from research_pipeline.runtime.lean_strategy_inputs import _actions as lean_actions
+from research_pipeline.runtime.lean.inputs import _actions as lean_actions
 TZ = ZoneInfo('Asia/Shanghai')
 CODES = ('000001.XSHE', '600000.XSHG')
 START = datetime(2024, 1, 2, 9, 31, tzinfo=TZ)
@@ -45,7 +46,7 @@ def _context(store, plans, parameters, *, inputs=None, port='snapshot', artifact
     return SimpleNamespace(environment=environment, node=SimpleNamespace(node_id='node', output_types=((port, artifact_type),)), inputs=inputs or {}, external_store=store, effective_resource_budget=SimpleNamespace(memory_bytes=256 * 1024 * 1024))
 
 def _plan(request, codes):
-    catalog = CompiledCatalog.load_default()
+    catalog = load_synthetic_compiled_catalog()
     dataset_id = request['dataset_id']
     binding = next((item for item in catalog.bindings.values() if item['dataset_id'] == dataset_id))
     policy = PolicyContract(**dict(catalog.policies[binding['drift_policy_id']]))

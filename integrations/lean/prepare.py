@@ -73,7 +73,7 @@ def prepare_package(from_package, output, lean_home, *, refresh_runtime=False):
     )
     from research_pipeline.packages import load_research_package
     from research_pipeline.packages.models import MetricContract, ResearchPackage
-    from research_pipeline.packages.store import PACKAGE_FILES, PackageDocuments
+    from research_pipeline.packages.store import package_document_updates, read_package_documents
     from research_pipeline.platform.lean_runtime import freeze_lean_runtime, validate_lean_runtime
     from research_pipeline.platform.lean_contract import (
         LEAN_ARTIFACT_TYPE, LEAN_PATHS, LEAN_SCHEMA_IDS,
@@ -84,11 +84,10 @@ def prepare_package(from_package, output, lean_home, *, refresh_runtime=False):
     package, output, lean_home = Path(from_package).resolve(), Path(output).resolve(), Path(lean_home).resolve()
     if output.exists():
         raise ValueError("输出目录必须不存在")
-    payloads = {name: read_mapping(package / name) for name in PACKAGE_FILES}
     # 迁移来源只验证完整声明与输入闭包；执行准入在转换完成后进行。
-    documents = PackageDocuments(package, payloads, {})
+    documents = read_package_documents(package)
     source_package = load_research_package(package, documents=documents)
-    research = payloads["spec/research.yaml"]
+    research = documents.raw_declaration("spec/research.yaml")
     original_requests = deepcopy(research.get("requests"))
     strategies = [node for node in research["graph"]["nodes"] if "strategy_declaration" in node.get("parameters", {})]
     if len(strategies) != 1:
@@ -135,7 +134,10 @@ def prepare_package(from_package, output, lean_home, *, refresh_runtime=False):
             destination = output / "package"
             shutil.copytree(package, destination)
             strategy["parameters"]["lean_runtime"] = runtime
-            write_mapping(destination / "spec/research.yaml", research)
+            for relative, payload in package_document_updates(
+                package, {"spec/research.yaml": research}, documents=documents,
+            ).items():
+                write_mapping(destination / relative, payload)
             bundles = []
             for bundle, _ in catalog.values():
                 copied = output / "bundles" / bundle.name
@@ -202,9 +204,8 @@ def prepare_package(from_package, output, lean_home, *, refresh_runtime=False):
         raise ValueError("转换不得改变原数据请求")
     destination = output / "package"
     shutil.copytree(package, destination)
-    write_mapping(destination / "spec/research.yaml", research)
     from research_pipeline.research.lean_metrics import lean_metric_definitions
-    metadata = deepcopy(payloads["package.yaml"])
+    metadata = deepcopy(documents.raw_declaration("package.yaml"))
     for definition in lean_metric_definitions(
         equity_semantics="latest_visible_mark_not_session_close" if frequency == "1d" else "session_close_mark",
         futures=strategy["parameters"]["strategy_declaration"].get("asset_class") == "cn_future",
@@ -212,7 +213,10 @@ def prepare_package(from_package, output, lean_home, *, refresh_runtime=False):
         if definition.metric_ref not in metadata["metric_contract"]["metrics"]:
             metadata["metric_contract"]["metrics"].append(definition.metric_ref)
         metadata["metric_contract"]["semantics"][definition.metric_ref] = definition.measurement_semantics.aggregation
-    write_mapping(destination / "package.yaml", metadata)
+    for relative, payload in package_document_updates(
+        package, {"package.yaml": metadata, "spec/research.yaml": research}, documents=documents,
+    ).items():
+        write_mapping(destination / relative, payload)
     # 同次转换复用已验证的完整来源；新声明仍经过正式构造器与图编译。
     metric = metadata["metric_contract"]
     converted = ResearchPackage.build(

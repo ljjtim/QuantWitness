@@ -17,7 +17,10 @@ public sealed partial class ChinaAStockModels
     private readonly Dictionary<int, Candidate> _pending = new();
     private readonly Dictionary<Symbol, (DateTime End, decimal Quantity)> _capacity = new();
     private readonly Dictionary<int, string> _executionStatus = new();
+    private readonly Dictionary<int, string> _lastBlockReason = new();
     private readonly Dictionary<int, decimal> _budgets = new();
+    private readonly SortedSet<int> _pendingBudgetCancels = new();
+    public const string BudgetRemainderCancelTag = "剩余含费预算或现金不足历史最低申报量，金额订单正常结束";
 
     /// <summary>安装前冻结执行政策；原缺省不限制参与率，不添加滑点。</summary>
     public void ConfigureExecution(decimal slippageBps, int slippageTicks, int participationCapPpm)
@@ -35,8 +38,45 @@ public sealed partial class ChinaAStockModels
     public void BindPortfolio(SecurityPortfolioManager portfolio) => _portfolio = portfolio;
 
     public string ExecutionStatus(int orderId) => _executionStatus.GetValueOrDefault(orderId, "尚无候选成交");
+    public string? LastBlockingReason(int orderId) => _lastBlockReason.GetValueOrDefault(orderId);
     public decimal RemainingBudgetCny(int orderId) => _budgets.TryGetValue(orderId, out var budget)
         ? Math.Max(0, budget - Cost(orderId).SpentCny) : 0;
+
+    /// <summary>按历史可见规则计算合规市价保护限价，独立于成交滑点。</summary>
+    public static decimal? CalculateMarketProtectionPrice(ChinaRule rule, bool isBuy, decimal visiblePrice,
+        string mode = "price_limits", int cageBps = 200)
+    {
+        if (mode is not ("price_limits" or "cage" or "required_only"))
+            throw new ArgumentException("不支持的市价保护价模式：" + mode, nameof(mode));
+        if (mode == "required_only" && !rule.MarketProtectionRequired) return null;
+        var bounded = rule.PriceLimitMode == "bounded";
+        var scale = (decimal)Math.Pow(10, rule.PriceScale);
+        var tick = rule.PriceTickUnits / scale;
+        if (mode != "cage")
+        {
+            if (bounded)
+            {
+                var limit = (isBuy ? rule.HighLimit : rule.LowLimit)!.Value;
+                if (limit % tick != 0)
+                    throw new InvalidOperationException("历史涨跌停价不在历史价格格点上");
+                return limit;
+            }
+            if (!rule.MarketProtectionRequired) return null;
+        }
+        if (cageBps is <= 0 or >= 10000)
+            throw new ArgumentOutOfRangeException(nameof(cageBps), "价格笼子基点必须在 (0, 10000) 内");
+        if (visiblePrice <= 0)
+            throw new ArgumentOutOfRangeException(nameof(visiblePrice), "计算保护价需要正的可见报价");
+        var direction = isBuy ? 1 : -1;
+        var ticks = visiblePrice * (1m + direction * cageBps / 10000m) / tick;
+        var roundedTicks = isBuy ? Math.Ceiling(ticks) : Math.Floor(ticks);
+        var caged = Math.Max(1m, roundedTicks);
+        if (!bounded) return caged * tick;
+        var lower = Math.Ceiling(rule.LowLimit!.Value / tick);
+        var upper = Math.Floor(rule.HighLimit!.Value / tick);
+        if (lower > upper) throw new InvalidOperationException("历史涨跌停范围内没有有效价格格点");
+        return Math.Clamp(caged, lower, upper) * tick;
+    }
 
     private decimal ExecutionPrice(decimal price, bool buy, ChinaRule rule)
     {
@@ -90,6 +130,11 @@ public sealed partial class ChinaAStockModels
         var budget = (order.Properties as ChinaOrderProperties)?.BudgetCny;
         if (budget.HasValue) _budgets.TryAdd(order.Id, budget.Value);
         if (!_executionConfigured && !budget.HasValue) return remaining;
+        if (_pendingBudgetCancels.Contains(order.Id))
+        {
+            _executionStatus[order.Id] = BudgetRemainderCancelTag;
+            return 0;
+        }
         var end = bar.EndTime.ConvertToUtc(security.Exchange.TimeZone);
         foreach (var id in _pending.Where(pair => pair.Value.End < utc).Select(pair => pair.Key).ToArray()) _pending.Remove(id);
         if (_pending.ContainsKey(order.Id))
@@ -116,6 +161,7 @@ public sealed partial class ChinaAStockModels
         _executionStatus[order.Id] = quantity > 0 ? "候选成交等待确认" : cap < grid.Minimum
             ? "当前分钟剩余容量或订单余量不足最低量；等待后续分钟或DAY撤单"
             : "剩余含费预算或现金不足最低量；需撤单或DAY终止";
+        if (quantity == 0) _lastBlockReason[order.Id] = _executionStatus[order.Id];
         return quantity;
     }
 
@@ -137,19 +183,49 @@ public sealed partial class ChinaAStockModels
         if (fill.Status == OrderStatus.Filled) ReleaseExecution(fill.OrderId);
     }
 
-    private void ReleaseExecution(int orderId) => _pending.Remove(orderId);
+    private void ReleaseExecution(int orderId)
+    {
+        _pending.Remove(orderId);
+        _lastBlockReason.Remove(orderId);
+        _pendingBudgetCancels.Remove(orderId);
+    }
 
-    internal decimal BudgetBuyingPowerQuantity(HasSufficientBuyingPowerForOrderParameters parameters)
+    internal bool QueueBudgetRemainderCancel(Order order)
+    {
+        if (Cost(order.Id).Quantity <= 0 || Remaining(order) <= 0) return false;
+        _pendingBudgetCancels.Add(order.Id);
+        return true;
+    }
+
+    internal int[] DrainBudgetRemainderCancels()
+    {
+        var orderIds = _pendingBudgetCancels.ToArray();
+        _pendingBudgetCancels.Clear();
+        return orderIds;
+    }
+
+    internal bool IsBudgetRemainderBelowMinimum(Security security, Order order, DateTime utc) =>
+        order.Direction == OrderDirection.Buy && (order.Properties as ChinaOrderProperties)?.BudgetCny != null
+        && Cost(order.Id).Quantity > 0 && Remaining(order) > 0
+        && AffordableBudgetQuantity(security, order, utc, _portfolio) == 0;
+
+    internal decimal? BudgetBuyingPowerQuantity(HasSufficientBuyingPowerForOrderParameters parameters)
     {
         var order = parameters.Order;
         var budget = ((ChinaOrderProperties)order.Properties).BudgetCny!.Value;
-        if (budget <= 0 || budget * 100 != Math.Truncate(budget * 100)) return 0;
+        if (budget <= 0 || budget * 100 != Math.Truncate(budget * 100)) return null;
         _budgets.TryAdd(order.Id, budget);
-        var rule = Rule(order.Symbol, Now(parameters.Security));
-        var reference = (order as LimitOrder)?.LimitPrice ?? parameters.Security.Price;
-        if (reference <= 0) return 0;
+        return AffordableBudgetQuantity(parameters.Security, order, Now(parameters.Security), parameters.Portfolio);
+    }
+
+    private decimal? AffordableBudgetQuantity(Security security, Order order, DateTime utc, SecurityPortfolioManager? portfolio)
+    {
+        var rule = Rule(order.Symbol, utc);
+        var reference = (order as LimitOrder)?.LimitPrice ?? security.Price;
+        if (reference <= 0) return null;
         var price = _executionConfigured ? ExecutionPrice(reference, true, rule) : reference;
-        var cash = Math.Max(0, parameters.Portfolio.CashBook["CNY"].Amount - _pending.Values.Sum(p => p.Cash));
+        var cash = portfolio == null ? decimal.MaxValue
+            : Math.Max(0, portfolio.CashBook["CNY"].Amount - _pending.Values.Sum(p => p.Cash));
         var grid = rule.Grid(true, order.Type != OrderType.Limit);
         var cap = FloorGrid(Remaining(order), grid);
         return Affordable(rule, Cost(order.Id), price, Math.Min(RemainingBudgetCny(order.Id), cash), cap, grid);
@@ -192,16 +268,22 @@ public sealed class ChinaBudgetBuyingPowerModel(ChinaAStockModels models) : Secu
         if (parameters.Order.Direction != OrderDirection.Buy || (parameters.Order.Properties as ChinaOrderProperties)?.BudgetCny == null)
             return base.HasSufficientBuyingPowerForOrder(parameters);
         if (!ChinaAStockModels.Supported(parameters.Order.Type)) return parameters.Insufficient("金额委托类型不支持");
-        decimal quantity;
+        decimal? quantity;
         try { quantity = models.BudgetBuyingPowerQuantity(parameters); }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException)
         { return parameters.Insufficient(error.Message); }
-        if (quantity <= 0) return parameters.Insufficient("剩余含费预算或现金不足历史最低申报量，金额订单终止");
         var ticket = parameters.Portfolio.Transactions.GetOrderTicket(parameters.Order.Id);
+        if (quantity is null or <= 0)
+        {
+            // 撮合扫描中只登记结案，同一时间步结束后再提交原生撤单。
+            if (quantity == 0 && ticket?.QuantityFilled > 0 && models.QueueBudgetRemainderCancel(parameters.Order))
+                return parameters.Sufficient();
+            return parameters.Insufficient("剩余含费预算或现金不足历史最低申报量，金额订单终止");
+        }
         if (ticket == null) return parameters.Insufficient("原生订单票据不存在");
         var projected = parameters.Order.Clone();
         projected.ApplyUpdateOrderRequest(new UpdateOrderRequest(ChinaAStockModels.Now(parameters.Security), projected.Id,
-            new UpdateOrderFields { Quantity = Math.Abs(ticket.QuantityFilled) + quantity }));
+            new UpdateOrderFields { Quantity = Math.Abs(ticket.QuantityFilled) + quantity.Value }));
         return base.HasSufficientBuyingPowerForOrder(new HasSufficientBuyingPowerForOrderParameters(parameters.Portfolio, parameters.Security, projected));
     }
 }

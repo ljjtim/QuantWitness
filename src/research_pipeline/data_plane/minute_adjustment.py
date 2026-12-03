@@ -1,11 +1,14 @@
-"""股票与 ETF 分钟线的 PIT 复权快照和流式变换。"""
+"""股票与 ETF 的 PIT 公司行动、分钟复权快照和流式变换。"""
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
 import math
+from sys import getsizeof
 from typing import Iterable, Iterator, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
@@ -13,10 +16,23 @@ from research_pipeline.catalog import (
     AdjustmentFactorSegment,
     AdjustmentFactorSnapshot,
 )
-from research_pipeline.domain import CorporateAction, resolve_corporate_actions
+from research_pipeline.domain import CorporateAction, InstrumentKey, resolve_corporate_actions
+from research_pipeline.domain.corporate_action_source import (
+    canonical_cn_etf_instrument_id,
+    compile_cn_stock_corporate_action_rows,
+    corporate_action_snapshot_hash,
+    stock_financial_entitlement_exclusions,
+)
 from research_pipeline.platform import typed_canonical_hash
 
-from .errors import ProviderExecutionError, QualityGateError
+from .dataset_files import (
+    DatasetFilter,
+    _TemporalBatch,
+    _filter_expression,
+    _query_dataset_filters,
+    iter_temporal_source_batches,
+)
+from .errors import ProviderExecutionError, QualityGateError, SnapshotIntegrityError
 from .minute_quality import audit_adjustment_gate
 
 
@@ -24,6 +40,13 @@ ADJUSTMENT_SNAPSHOT_ARTIFACT = "data.adjustment-factor-snapshot.v1"
 MINUTE_ADJUSTMENT_MANIFEST_VERSION = "minute-adjustment-manifest-v1"
 _ZONE = ZoneInfo("Asia/Shanghai")
 _PRICE_FIELDS = ("open", "high", "low", "close", "avg")
+_DAILY_FACTOR_FIELDS = {
+    "cn_stock": (
+        "fld_equity_daily_date", "fld_equity_daily_code",
+        "fld_equity_daily_close", "fld_equity_daily_factor",
+    ),
+    "cn_etf": ("fld_etf_date", "fld_etf_code", "fld_etf_close", "fld_etf_factor"),
+}
 
 
 @dataclass(frozen=True)
@@ -215,6 +238,13 @@ def build_adjustment_factor_snapshot(
     )
 
 
+def daily_factor_fields(asset_class: str) -> tuple[str, str, str, str]:
+    try:
+        return _DAILY_FACTOR_FIELDS[asset_class]
+    except KeyError as exc:
+        raise ValueError("复权快照只支持股票和 ETF") from exc
+
+
 def require_minute_price_mode(
     payload: Mapping[str, object], *, consumer: str, expected_mode: str
 ) -> str:
@@ -317,11 +347,7 @@ class MinuteAdjustmentStream(Iterator[object]):
             audit_adjustment_gate(
                 source_adjustment_mode=mode,
                 snapshot=snapshot,
-                corporate_action_snapshot_hash=typed_canonical_hash(
-                    [item.to_dict() for item in sorted(
-                        actions, key=lambda item: (item.action_id, item.revision)
-                    )]
-                ),
+                corporate_action_snapshot_hash=corporate_action_snapshot_hash(actions),
                 included_actions=actions,
                 relative_tolerance=relative_tolerance,
             )
@@ -567,6 +593,564 @@ def _input_reference_id(source: Iterable[object]) -> str:
         if isinstance(value, str) and len(value) == 64:
             return value
     raise ProviderExecutionError("分钟复权输入必须提供已有来源身份")
+
+
+def adjustment_source_datetime(value: object) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(str(value))
+    return parsed.replace(tzinfo=_ZONE) if parsed.tzinfo is None else parsed.astimezone(_ZONE)
+
+
+def adjustment_source_date(value: object, field: str) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as exc:
+        raise ValueError(f"{field} 不是有效日期") from exc
+
+
+_STOCK_ACTION_FIELDS = {
+    "action_id": "fld_ca_id",
+    "code": "fld_ca_code",
+    "announcement_date": "fld_ca_implementation_pub_date",
+    "cash_per_ten": "fld_ca_cash_per_ten",
+    "stock_dividend_per_ten": "fld_ca_stock_per_ten",
+    "transfer_per_ten": "fld_ca_transfer_per_ten",
+    "record_date": "fld_ca_record_date",
+    "ex_date": "fld_ca_ex_date",
+    "cash_arrival_date": "fld_ca_cash_arrival_date",
+    "stock_arrival_date": "fld_ca_stock_arrival_date",
+    "listing_date": "fld_ca_listing_date",
+    "plan_progress": "fld_ca_plan_progress",
+}
+STOCK_ACTION_FACT_FIELDS = (
+    *_STOCK_ACTION_FIELDS.values(), "fld_ca_status", "fld_ca_note",
+    "fld_ca_transfer_arrival_date",
+)
+
+
+def _stock_action_rows(
+    rows: Iterable[Mapping[str, object]],
+    *,
+    instrument_id: str,
+) -> tuple[dict[str, object], ...]:
+    required = set(_STOCK_ACTION_FIELDS.values()) | {"fld_ca_status"}
+    visible = []
+    for source in rows:
+        missing = required - set(source)
+        if missing:
+            raise ValueError(f"股票公司行动工件缺少字段: {sorted(missing)}")
+        if str(source["fld_ca_code"]) != instrument_id:
+            continue
+        if source["fld_ca_status"] not in (None, 0) or source["fld_ca_plan_progress"] != "实施方案":
+            continue
+        row = {logical: source[physical] for logical, physical in _STOCK_ACTION_FIELDS.items()}
+        row["announcement_date"] = adjustment_source_date(
+            source["fld_ca_implementation_pub_date"],
+            "fld_ca_implementation_pub_date",
+        )
+        row["note"] = source.get("fld_ca_note")
+        row["revision"] = int(source.get("__revision", 1))
+        if "fld_ca_transfer_arrival_date" in source:
+            row["transfer_arrival_date"] = source["fld_ca_transfer_arrival_date"]
+        visible.append(row)
+    return tuple(visible)
+
+
+def _compile_stock_action_members(
+    rows_by_instrument, *, reference, trading_sessions, contract_version,
+    missing_date_policy, exclusions,
+):
+    normalized = [
+        row
+        for code, rows in rows_by_instrument.items()
+        for row in _stock_action_rows(rows, instrument_id=code)
+    ]
+    if contract_version == 2:
+        source_id = (
+            reference.source_identity if reference.contract_version == "direct-dataset-ref-v1"
+            else reference.physical_snapshot_id
+        )
+        for row in normalized:
+            row["source_ref"] = f"{source_id}#{row['action_id']}"
+    return compile_cn_stock_corporate_action_rows(
+        normalized, trading_sessions=trading_sessions,
+        allow_post_effective_visibility=True, contract_version=contract_version,
+        missing_date_policy=missing_date_policy, financial_entitlement_exclusions=exclusions,
+    )
+
+
+def compile_stock_actions(
+    rows, *, instrument_id, reference, trading_sessions, contract_version,
+    missing_date_policy="error", exclusions=None,
+):
+    return _compile_stock_action_members(
+        {instrument_id: rows}, reference=reference, trading_sessions=trading_sessions,
+        contract_version=contract_version, missing_date_policy=missing_date_policy,
+        exclusions=exclusions,
+    )
+
+
+def _announcement_clock(
+    sessions: tuple[date, ...], publication: date, *, has_market_calendar: bool,
+    missing_next: str, incomplete_calendar: str,
+) -> datetime:
+    index = bisect_right(sessions, publication)
+    if index == len(sessions):
+        raise ValueError(missing_next)
+    next_session = sessions[index]
+    if (
+        (not has_market_calendar or index == 0)
+        and next_session != publication + timedelta(days=1)
+    ):
+        raise ValueError(incomplete_calendar)
+    return datetime.combine(next_session, time(9, 15), _ZONE)
+
+
+def compile_stock_action_datasets(
+    *, action_source, trading_sessions, instrument_ids, applicable_start, applicable_end,
+    as_of, max_bytes, missing_date_policy="error", financial_entitlement_exclusions=(),
+    contract_version=2,
+) -> dict[str, tuple[CorporateAction, ...]]:
+    """一次读取有界版本流，按实际公告时钟编译除权或账户权益事实。"""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    dataset, reference, plan = action_source
+    temporal = plan.temporal_selection
+    id_field, code_field = "fld_ca_id", "fld_ca_code"
+    publication_field, ex_field = "fld_ca_implementation_pub_date", "fld_ca_ex_date"
+    record_field = "fld_ca_record_date"
+    visibility, revision = temporal.visibility_filter, temporal.revision_selector
+    if (
+        plan.query.dataset_id != "cn_corporate_action.events" or plan.query.limit is not None
+        or tuple(plan.primary_key) != (id_field,)
+        or not temporal.requires_consumer_binding or visibility is None
+        or tuple(visibility.time_fields) != ((publication_field, False),)
+        or revision is None or tuple(revision.entity_fields) != (id_field,)
+        or tuple(revision.order_fields) != (publication_field,)
+        or temporal.effective_interval_selector is not None or temporal.session_close_selection is not None
+    ):
+        raise ValueError("股票公司行动请求必须绑定当前事件公告规则且无行数截断")
+    columns = temporal.required_scan_fields
+    if (not set(STOCK_ACTION_FACT_FIELDS) <= set(plan.query.field_ids)
+            or not set(columns) <= set(plan.query.field_ids)):
+        raise ValueError("股票公司行动请求缺少编译权益和版本选择所需字段")
+    start = applicable_start.astimezone(_ZONE)
+    end = applicable_end.astimezone(_ZONE)
+    as_of = as_of.astimezone(_ZONE)
+    sessions = tuple(trading_sessions)
+    if not sessions or sessions != tuple(sorted(set(sessions))):
+        raise ValueError("股票公司行动交易日历须有序、非空且无重复")
+    query_range = plan.query.time_range
+    if query_range.start > start.date() or query_range.end < end.date():
+        raise ValueError("股票公司行动请求未覆盖适用窗口")
+    as_of_date = adjustment_source_date(plan.query.as_of, "as_of") if plan.query.as_of is not None else None
+    instruments = set(instrument_ids)
+    filters = _query_dataset_filters(plan)
+    expression = _filter_expression(filters, allowed_columns=columns, schema=dataset.schema)
+    by_code = {code: [] for code in sorted(instruments)}
+
+    def records():
+        total_bytes = 0
+        for batch in iter_temporal_source_batches(
+            dataset, plan=plan, filters=filters,
+            batch_size=min(8192, dataset.max_batch_rows),
+        ):
+            total_bytes += batch.nbytes
+            if total_bytes > max_bytes:
+                raise ValueError("股票公司行动事实超过节点内存预算")
+            flags = None
+            if expression is not None:
+                table = pa.Table.from_batches([batch]).append_column(
+                    "__action_row", pa.array(range(batch.num_rows), type=pa.int32()),
+                )
+                filtered = table.filter(expression)
+                if filtered.num_rows == 0:
+                    flags = False
+                elif filtered.num_rows < batch.num_rows:
+                    flags = pc.is_in(
+                        table["__action_row"],
+                        value_set=filtered["__action_row"].combine_chunks(),
+                    ).to_pylist()
+            for index, row in enumerate(batch.to_pylist()):
+                row["__matches_query"] = (
+                    True if flags is None else (False if flags is False else flags[index])
+                )
+                yield row
+
+    for source_id, history in groupby(records(), key=lambda row: row[id_field]):
+        versions = tuple(history)
+        matching_publications = {row[publication_field] for row in versions if row["__matches_query"]}
+        in_window = any(
+            row[code_field] in instruments
+            and start <= datetime.combine(adjustment_source_date(row[ex_field], ex_field), time(9, 30), _ZONE) < end
+            for row in versions
+        )
+        pending_record = contract_version == 2 and any(
+            row[code_field] in instruments
+            and datetime.combine(adjustment_source_date(row[ex_field], ex_field), time(9, 30), _ZONE) > end
+            and start <= datetime.combine(adjustment_source_date(row[record_field], record_field), time(15), _ZONE) <= end
+            for row in versions
+        )
+        if not in_window and not pending_record:
+            continue
+        if len({(row[code_field], row[ex_field]) for row in versions}) != 1:
+            raise ValueError(f"股票公司行动历史修订改变证券或生效日: action_id={source_id}")
+        # 日期粒度来源在下一真实会话开盘流程开始时才可见。
+        selectable = tuple(
+            row for row in versions
+            if as_of_date is None or adjustment_source_date(row[publication_field], publication_field) <= as_of_date
+        )
+        visible_at = set()
+        for row in selectable:
+            publication = adjustment_source_date(row[publication_field], publication_field)
+            if publication >= as_of.date():
+                continue
+            clock = _announcement_clock(
+                sessions, publication, has_market_calendar=True,
+                missing_next="股票公司行动公告区间缺少完整市场日历",
+                incomplete_calendar="股票公司行动公告区间缺少完整市场日历",
+            )
+            if clock <= as_of:
+                visible_at.add(clock)
+        selected_publications = set()
+        for clock in sorted(visible_at):
+            for row in temporal.select_records(selectable, consumer_time=clock):
+                publication = row[publication_field]
+                if publication in selected_publications:
+                    continue
+                selected_publications.add(publication)
+                if publication in matching_publications:
+                    by_code[row[code_field]].append({**row, "__revision": len(selected_publications)})
+        if in_window and not selected_publications:
+            raise ValueError(f"股票公司行动在研究时钟前没有可选择的历史版本: action_id={source_id}")
+
+    exclusions = stock_financial_entitlement_exclusions(financial_entitlement_exclusions)
+    actions = _compile_stock_action_members(
+        by_code, reference=reference, trading_sessions=sessions, contract_version=contract_version,
+        missing_date_policy=missing_date_policy, exclusions=exclusions,
+    )
+    codes_by_hash = {
+        InstrumentKey(code, "cn_stock", code.rpartition(".")[2], "CNY", "stock").instrument_hash: code
+        for code, rows in by_code.items() if rows
+    }
+    result = {code: [] for code in by_code}
+    for action in actions:
+        result[codes_by_hash[action.instrument_hash]].append(action)
+    return {code: tuple(selected) for code, selected in result.items()}
+
+
+def normalize_etf_action_rows(
+    rows: tuple[dict[str, object], ...],
+    *,
+    instrument_id: str,
+) -> tuple[dict[str, object], ...]:
+    fields = {
+        "action_id": "fld_etf_ca_id",
+        "code": "fld_etf_ca_code",
+        "publication_date": "fld_etf_ca_pub_date",
+        "event_id": "fld_etf_ca_event_id",
+        "event": "fld_etf_ca_event",
+        "process_id": "fld_etf_ca_process_id",
+        "cash_per_share": "fld_etf_ca_cash_per_share",
+        "split_ratio": "fld_etf_ca_split_ratio",
+        "record_date": "fld_etf_ca_record_date",
+        "ex_date": "fld_etf_ca_ex_date",
+        "pay_date": "fld_etf_ca_pay_date",
+        "status": "fld_etf_ca_status",
+        "source_added_at": "fld_etf_ca_add_time",
+        "source_revised_at": "fld_etf_ca_mod_time",
+    }
+    visible = []
+    for source in rows:
+        missing = set(fields.values()) - set(source)
+        if missing:
+            raise ValueError(f"ETF 公司行动工件缺少字段: {sorted(missing)}")
+        source_instrument_id = canonical_cn_etf_instrument_id(
+            str(source["fld_etf_ca_code"])
+        )
+        if source_instrument_id != instrument_id:
+            continue
+        row = {logical: source[physical] for logical, physical in fields.items()}
+        row["publication_date"] = adjustment_source_date(
+            source["fld_etf_ca_pub_date"], "fld_etf_ca_pub_date"
+        )
+        row["source_added_at"] = adjustment_source_datetime(source["fld_etf_ca_add_time"])
+        row["source_revised_at"] = adjustment_source_datetime(source["fld_etf_ca_mod_time"])
+        row["revision"] = int(source.get("__revision", 1))
+        visible.append(row)
+    return tuple(visible)
+
+
+def select_corporate_action_history(
+    dataset,
+    plan,
+    *,
+    instrument_ids: tuple[str, ...],
+    asset_class: str,
+    trading_sessions: tuple[date, ...],
+    applicable_start: datetime,
+    applicable_end: datetime,
+    as_of: datetime,
+    initial_listing_dates: Mapping[str, date],
+    has_market_calendar: bool,
+    max_bytes: int,
+) -> dict[str, tuple[dict[str, object], ...]]:
+    """从正式时态计划收集窗口内各次真实可见的公司行动版本。"""
+    import pyarrow as pa
+
+    fields = {
+        "cn_stock": {
+            "id": "fld_ca_id",
+            "code": "fld_ca_code",
+            "publication": "fld_ca_implementation_pub_date",
+            "added": "fld_ca_add_time",
+            "revised": "fld_ca_mod_time",
+            "effective": "fld_ca_ex_date",
+        },
+        "cn_etf": {
+            "id": "fld_etf_ca_id",
+            "code": "fld_etf_ca_code",
+            "publication": "fld_etf_ca_pub_date",
+            "added": "fld_etf_ca_add_time",
+            "revised": "fld_etf_ca_mod_time",
+            "effective": "fld_etf_ca_ex_date",
+        },
+    }
+    try:
+        role = fields[asset_class]
+    except KeyError as exc:
+        raise ValueError("公司行动历史只支持股票和 ETF") from exc
+    temporal = plan.temporal_selection
+    visibility = temporal.visibility_filter
+    revision = temporal.revision_selector
+    if (
+        not temporal.requires_consumer_binding
+        or visibility is None
+        or visibility.available_time_field != role["publication"]
+        or visibility.inclusive
+        or (asset_class == "cn_etf" and role["added"] not in visibility.additional_time_fields)
+        or (asset_class == "cn_stock" and visibility.additional_time_fields)
+        or revision is None
+        or not revision.order_fields
+        or revision.order_fields[0] != (
+            role["publication"] if asset_class == "cn_stock" else role["revised"]
+        )
+    ):
+        raise ValueError("公司行动 request 与对应市场的公告可见性 policy 不一致")
+    required = tuple(dict.fromkeys(role.values()))
+    if asset_class == "cn_stock":
+        required += ("fld_ca_note",)
+    if initial_listing_dates:
+        required += ("fld_ca_status", "fld_ca_plan_progress")
+    if not set(required) <= set(plan.query.field_ids):
+        raise ValueError("公司行动 QueryIR 没有公开构造真实版本时钟所需字段")
+
+    physical_codes = {code: code for code in instrument_ids}
+    if asset_class == "cn_etf":
+        for code in instrument_ids:
+            bare = code.split(".", 1)[0]
+            if bare.startswith(("1", "5")) and canonical_cn_etf_instrument_id(bare) == code:
+                physical_codes[bare] = code
+
+    def code_filters(codes) -> tuple[DatasetFilter, ...]:
+        values = tuple(sorted(codes if asset_class == "cn_stock" else {
+            source for code in codes for source in (code, code.split(".", 1)[0])
+        }))
+        return (DatasetFilter(
+            role["code"], "eq" if len(values) == 1 else "in",
+            values[0] if len(values) == 1 else values,
+        ),)
+
+    batch_size = min(8_192, dataset.max_batch_rows)
+    scan_fields = temporal.required_scan_fields
+    schema = pa.schema([dataset.schema.field(field) for field in scan_fields])
+    facts = (
+        row for batch in iter_temporal_source_batches(
+            dataset, plan=plan, filters=code_filters(instrument_ids), batch_size=batch_size,
+        )
+        for row in batch.to_pylist()
+    )
+    # 同一修订实体可能更正代码。保留整个实体，让正式选择器先选版本再按代码和查询谓词裁剪。
+    group_fields = (
+        temporal.effective_interval_selector.entity_fields
+        if temporal.effective_interval_selector is not None else revision.entity_fields
+    )
+    groups = []
+    groups_by_code = {code: [] for code in instrument_ids}
+    retained_bytes = 0
+    for _entity, rows in groupby(facts, key=lambda row: tuple(row[field] for field in group_fields)):
+        versions = tuple(rows)
+        codes = {physical_codes.get(row[role["code"]]) for row in versions} - {None}
+        if not codes:
+            continue
+        retained_bytes += sum(getsizeof(row) + sum(map(getsizeof, row.values())) for row in versions)
+        if retained_bytes > max_bytes:
+            raise SnapshotIntegrityError("批内完整时态历史超过节点分配的内存预算")
+        group_index = len(groups)
+        groups.append(versions)
+        for code in codes:
+            groups_by_code[code].append(group_index)
+
+    sessions = tuple(sorted(set(trading_sessions)))
+    source_versions: dict[tuple[str, str], list[dict[str, object]]] = {}
+    source_effective_dates: dict[tuple[str, str], set[date]] = {}
+    version_visible_at: dict[tuple[tuple[str, str], datetime], datetime] = {}
+    # 带行数上限的 QueryIR 沿用原有的每 128 标的选择范围。
+    selection_scope = (
+        {} if plan.query.limit is None else
+        {code: index // 128 for index, code in enumerate(instrument_ids)}
+    )
+    selection_times: dict[tuple[datetime, int], set[str]] = {}
+    for row in (row for group in groups for row in group):
+        code = physical_codes.get(row[role["code"]])
+        if code is None:
+            continue
+        initial_listing_date = initial_listing_dates.get(code)
+        effective_date = adjustment_source_date(row[role["effective"]], role["effective"])
+        if (
+            initial_listing_date is not None
+            and effective_date <= initial_listing_date
+            and row["fld_ca_status"] in (None, 0)
+            and row["fld_ca_plan_progress"] == "实施方案"
+        ):
+            raise ValueError("IPO 归一化原点不支持上市前或上市当日生效的公司行动")
+        effective_at = datetime.combine(
+            effective_date,
+            time(9, 31),
+            _ZONE,
+        )
+        source_id = (code, str(row[role["id"]]))
+        source_effective_dates.setdefault(source_id, set()).add(effective_date)
+        if not applicable_start <= effective_at < applicable_end:
+            continue
+        source_versions.setdefault(source_id, []).append(row)
+        publication = adjustment_source_date(row[role["publication"]], role["publication"])
+        visible_at = _announcement_clock(
+            sessions, publication, has_market_calendar=has_market_calendar,
+            missing_next="公司行动缺少公告后的下一真实交易日",
+            incomplete_calendar="公司行动公告区间缺少完整市场日历，请绑定覆盖公告日的 trading_calendar_request_id",
+        )
+        added = adjustment_source_datetime(row[role["added"]])
+        revised = adjustment_source_datetime(row[role["revised"]])
+        if asset_class == "cn_etf":
+            visible_at = max(visible_at, added, revised)
+        version_visible_at[source_id, revised] = visible_at
+        if visible_at <= as_of:
+            selection_times.setdefault((visible_at, selection_scope.get(code, 0)), set()).add(code)
+
+    for source_id, rows in source_versions.items():
+        ordered = sorted(
+            rows,
+            key=lambda row: adjustment_source_datetime(row[role["revised"]]),
+        )
+        first = ordered[0]
+        first_added = adjustment_source_datetime(first[role["added"]])
+        first_revised = adjustment_source_datetime(first[role["revised"]])
+        effective_dates = source_effective_dates[source_id]
+        if len(effective_dates) != 1:
+            raise ValueError(
+                "公司行动历史修订改变生效日，无法安全重放: "
+                f"action_id={source_id}"
+            )
+        effective_at = datetime.combine(next(iter(effective_dates)), time(9, 31), _ZONE)
+        # 生效前已可见的实施版本足以计算该次除权；生效后的更正仍须保留此前版本。
+        if asset_class == "cn_etf" and first_revised > first_added and version_visible_at[source_id, first_revised] > effective_at:
+            raise ValueError(
+                "公司行动当前源缺少研究窗口内可还原的修订前版本: "
+                f"action_id={source_id}"
+            )
+
+    group_batches = tuple(pa.RecordBatch.from_pylist(list(group), schema=schema) for group in groups)
+    selected_history: dict[tuple[str, str], dict[str, tuple[datetime, dict[str, object]]]] = {}
+    for (selection_at, _scope), codes in sorted(selection_times.items()):
+        filters = code_filters(codes)
+        group_indexes = sorted({index for code in codes for index in groups_by_code[code]})
+        scoped = _TemporalBatch(dataset, pa.Table.from_batches(
+            [group_batches[index] for index in group_indexes], schema=schema,
+        ))
+        selected = (
+            dict(row)
+            for batch in scoped.iter_batches_at(
+                plan=plan, consumer_time=selection_at,
+                columns=tuple(plan.query.field_ids), filters=filters,
+                batch_size=batch_size,
+            )
+            for row in batch.to_pylist()
+        )
+        for row in selected:
+            code = physical_codes.get(row.get(role["code"]))
+            if code not in codes:
+                continue
+            effective_date = adjustment_source_date(row[role["effective"]], role["effective"])
+            effective_at = datetime.combine(
+                effective_date,
+                time(9, 31),
+                _ZONE,
+            )
+            if not applicable_start <= effective_at < applicable_end:
+                continue
+            source_id = (code, str(row[role["id"]]))
+            # 供应商 DECIMAL 保留精确十进制，不先转换成二进制浮点数。
+            identity = typed_canonical_hash({
+                key: value.isoformat() if isinstance(value, date)
+                else str(value) if isinstance(value, Decimal) else value
+                for key, value in row.items()
+            })
+            selected_history.setdefault(source_id, {}).setdefault(
+                identity,
+                (selection_at, dict(row)),
+            )
+
+    missing = sorted(set(source_versions) - set(selected_history))
+    if missing:
+        raise ValueError(
+            "公司行动在研究时钟前没有可选择的历史版本: "
+            f"action_ids={missing[:5]}"
+        )
+    normalized = {code: [] for code in instrument_ids}
+    for source_id, versions in sorted(selected_history.items()):
+        for revision_number, (_visible_at, row) in enumerate(
+            sorted(versions.values(), key=lambda item: item[0]),
+            start=1,
+        ):
+            row["__revision"] = revision_number
+            normalized[source_id[0]].append(row)
+    return {code: tuple(rows) for code, rows in normalized.items()}
+
+
+def actions_in_applicable_range(
+    actions: tuple[CorporateAction, ...],
+    *,
+    applicable_start: datetime,
+    applicable_end: datetime,
+    opening_time: time = time(9, 31),
+) -> tuple[tuple[CorporateAction, ...], dict[date, datetime]]:
+    effective_by_action = {
+        item.action_hash: datetime.combine(
+            item.effective_date,
+            opening_time,
+            _ZONE,
+        )
+        for item in actions
+    }
+    selected = tuple(
+        item
+        for item in actions
+        if applicable_start
+        <= effective_by_action[item.action_hash]
+        < applicable_end
+    )
+    return selected, {
+        item.effective_date: effective_by_action[item.action_hash]
+        for item in selected
+    }
 
 
 __all__ = [

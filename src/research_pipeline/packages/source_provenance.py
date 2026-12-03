@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+from research_pipeline.platform.canonical import dump_yaml_text
 import yaml
 
 from research_pipeline.data_plane import PathRolePolicy
@@ -258,9 +261,11 @@ def _replace_source_declaration(
     content_digest: str,
     provenance: SourceProvenance,
 ) -> None:
-    path = package_root / "sources" / "sources.yaml"
-    original = path.read_bytes()
-    payload = yaml.safe_load(original.decode("utf-8"))
+    from .store import package_document_updates, read_package_documents
+
+    documents = read_package_documents(package_root)
+    source_file = "sources/sources.yaml"
+    payload = deepcopy(documents.raw_declaration(source_file))
     if not isinstance(payload, dict) or set(payload) != {"sources"} or not isinstance(payload["sources"], list):
         raise ResearchPackageError("sources/sources.yaml schema 无效")
     found = 0
@@ -271,11 +276,14 @@ def _replace_source_declaration(
             found += 1
     if found != 1:
         raise ResearchPackageError("source_id 在 sources.yaml 中不存在或不唯一")
-    temporary = path.with_name(".sources.yaml.tmp")
+    (relative, updated), = package_document_updates(package_root, {source_file: payload}, documents=documents).items()
+    path = package_root / relative
+    original = path.read_bytes()
+    temporary = path.with_name(f".{path.name}.tmp")
     if temporary.exists():
-        raise ResearchPackageError("sources.yaml 临时文件已存在")
+        raise ResearchPackageError(f"{path.name} 临时文件已存在")
     temporary.write_text(
-        yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        dump_yaml_text(updated),
         encoding="utf-8",
     )
     try:

@@ -14,6 +14,8 @@ import pytest
 DATES = ('2021-10-08', '2021-10-11', '2021-10-12')
 CODE = '000002.XSHE'
 EMPTY_CODE = '000001.XSHE'
+BUDGET_SCENARIOS = {'budget_remainder', 'budget_fallback', 'budget_continues'}
+BUDGET_CANCEL_TAG = '剩余含费预算或现金不足历史最低申报量，金额订单正常结束'
 
 
 def timestamp(day, clock):
@@ -65,6 +67,10 @@ def rule(day, price_scale=2, code=CODE):
     ('1m', False, False, False, 2, 'order_trace'), ('1m', False, False, False, 2, 'order_trace_strict'),
     ('1m', False, False, True, 2, 'zero_lifecycle'),
     ('1m', False, False, False, 2, 'current_rules'),
+    ('1m', False, False, False, 2, 'spot_expiry'),
+    ('1m', False, False, False, 2, 'budget_remainder'),
+    ('1m', False, False, False, 2, 'budget_fallback'),
+    ('1m', False, False, False, 2, 'budget_continues'),
     ('1m', False, False, False, 2, 'changed_fee_model')])
 def test_direct_native_orders(tmp_path, frequency, hold, missing_last, cash_action, price_scale, scenario):
     universe_targets = scenario == 'universe_targets'
@@ -126,8 +132,10 @@ def test_direct_native_orders(tmp_path, frequency, hold, missing_last, cash_acti
             ('09:30:00', '09:31:00'), ('09:31:00', '09:32:00'), ('14:59:00', '15:00:00')]
         if scenario == 'closed_orders' and day == DATES[0]:
             clocks.insert(2, ('11:29:00', '11:30:00'))
-        if scenario in {'order_trace', 'order_trace_strict'} and day == DATES[0]:
+        if scenario in {'order_trace', 'order_trace_strict', 'spot_expiry'} | BUDGET_SCENARIOS and day == DATES[0]:
             clocks.insert(2, ('09:32:00', '09:33:00'))
+        if scenario in BUDGET_SCENARIOS and day == DATES[0]:
+            clocks.insert(3, ('09:33:00', '09:34:00'))
         if missing_last and day == DATES[-1]:
             clocks = []
         if scenario in {'empty', 'point_only'}:
@@ -135,6 +143,11 @@ def test_direct_native_orders(tmp_path, frequency, hold, missing_last, cash_acti
         elif scenario and scenario != 'closed_orders' and day == DATES[-1]:
             clocks = [row for row in clocks if row[1] != '15:00:00']
         rules = [] if scenario in {'missing_rules', 'delisted'} and day == DATES[-1] else [rule(day, price_scale, code)]
+        if scenario == 'spot_expiry' and index == 0:
+            rules[0]['parameters'].update(price_limit_mode='bounded', market_protection_required=True,
+                reference_previous_close_units=1000, reference_price_available_at=rules[0]['available_at'],
+                price_limit_ratio_ppm=100000, price_limit_rounding='half_up_to_quote_unit',
+                low_limit_units=900, high_limit_units=1100)
         if scenario == 'current_rules' and index == 0:
             for minute, ratio, step in [(30, 100000, 100), (32, 200000, 200)]:
                 available = timestamp(day, f'09:{minute}:00').isoformat()
@@ -161,6 +174,13 @@ def test_direct_native_orders(tmp_path, frequency, hold, missing_last, cash_acti
                               (10 + index) * divisor + fraction, (100 + index) * divisor + fraction,
                               divisor, (20 + index) * divisor + fraction,
                               1 if frequency == '1d' else 1000000)
+            if scenario in BUDGET_SCENARIOS or scenario == 'spot_expiry':
+                price = 1000
+                if index == 0 and finish in {'09:32:00', '09:33:00', '15:00:00'} and scenario == 'spot_expiry':
+                    price = 1050
+                if index == 0 and finish == '09:33:00' and scenario == 'budget_fallback':
+                    price = 1200
+                row = (0, start, end, price, price, price, price, 100)
             bars.append(row)
         samples[day] = header, bars
     (output / 'input.json').write_text(json.dumps(dict(frequency=frequency,
@@ -259,6 +279,61 @@ def test_direct_native_orders(tmp_path, frequency, hold, missing_last, cash_acti
             assert materialized[DATES[0]] == 2
         assert all(opens == 1 for opens in profile['partition_open_counts'].values())
         assert all(math.isfinite(info['seconds']) and info['seconds'] > 0 for info in profile['rules_by_date'].values())
+    if scenario in BUDGET_SCENARIOS or scenario == 'spot_expiry':
+        from research_pipeline.evidence.lean_report import summarize_spot_execution_diagnostics
+
+        orders = [json.loads(line) for line in (output / 'orders.jsonl').read_text(encoding='utf-8').splitlines()]
+        trace = [json.loads(line) for line in (output / 'strategy-trace.jsonl').read_text(encoding='utf-8').splitlines()]
+        trace_messages = {(row['payload']['order_id'], row['payload']['event_id']): row['payload']['message']
+                          for row in trace if row['kind'] == 'order_event'}
+        assert all(row['message'] == trace_messages[row['order_id'], row['event_id']] for row in orders)
+
+        def events_for(tag):
+            order_id, = {row['order_id'] for row in orders if row['tag'] == tag}
+            return [row for row in orders if row['order_id'] == order_id]
+
+        if scenario == 'spot_expiry':
+            assert json.loads((output / 'native-observations.json').read_text()) == [11, 9, 10.2]
+            expired = events_for('expiry-protected')
+            assert expired[-1]['status'] == 'Canceled' and expired[-1]['at'][11:16] == '15:00'
+            assert expired[-1]['message'] == 'The order has expired. [last_block: 原生候选成交价超出市价保护价]'
+            manual = events_for('manual-protected')
+            assert manual[-1]['status'] == 'Canceled' and '[last_block:' not in (manual[-1]['message'] or '')
+            assert summarize_spot_execution_diagnostics(expired, [])['non_filled_reasons'] == [
+                {'reason': '市价保护价拦截', 'count': 1},
+            ]
+            return
+
+        zero = events_for('zero-budget')
+        assert zero[-1]['status'] == 'Invalid' and all(row['quantity'] == 0 for row in zero)
+        assert '剩余含费预算或现金不足' in zero[-1]['message']
+        budget = events_for('partial-budget')
+        assert all(row['status'] != 'Invalid' for row in budget)
+        fills = [row for row in budget if row['quantity']]
+        assert fills[0]['status'] == 'PartiallyFilled' and fills[0]['at'][11:16] == '09:32'
+        assert (fills[0]['quantity'], fills[0]['price'], fills[0]['fee']) == (100, 10, 5.01)
+        account = json.loads((output / 'account.json').read_text())
+        observed = json.loads((output / 'native-observations.json').read_text())
+        assert observed['active_orders'] == [] and account['active_orders'] == []
+        if scenario == 'budget_continues':
+            assert len(fills) == 2 and budget[-1]['status'] == 'Filled'
+            assert (fills[1]['quantity'], fills[1]['price'], fills[1]['fee']) == (100, 10, 0.01)
+            assert account['positions'] == {CODE: 200} and account['cash'] == pytest.approx(7994.98)
+            assert account['equity'] == pytest.approx(9994.98)
+            assert observed['available_cash'] == {'units': 799498, 'scale': 2, 'currency': 'CNY'}
+            return
+
+        assert len(fills) == 1 and budget[-1]['status'] == 'Canceled'
+        assert budget[-1]['message'] == BUDGET_CANCEL_TAG
+        assert budget[-1]['at'][11:16] == ('09:32' if scenario == 'budget_remainder' else '09:33')
+        assert sum(row['status'] == 'Canceled' for row in budget) == 1
+        diagnostic = summarize_spot_execution_diagnostics(budget, [])['terminal_breakdown']
+        assert diagnostic['budget_remainder_terminated'] == 1 and diagnostic['rejected_invalid'] == 0
+        assert budget[-1]['cash'] == fills[0]['cash'] and budget[-1]['holding'] == fills[0]['holding']
+        assert account['positions'] == {CODE: 100} and account['cash'] == pytest.approx(8994.99)
+        assert account['equity'] == pytest.approx(9994.99)
+        assert observed['available_cash'] == {'units': 899499, 'scale': 2, 'currency': 'CNY'}
+        return
     if scenario in {'order_trace', 'order_trace_strict'}:
         trace = [json.loads(line) for line in (output / 'strategy-trace.jsonl').read_text(encoding='utf-8').splitlines()]
         assert [row['event_seq'] for row in trace] == list(range(1, len(trace) + 1))

@@ -6,8 +6,8 @@ from types import SimpleNamespace as NS
 from zoneinfo import ZoneInfo
 
 from research_pipeline.domain.lean_algorithm import LeanDataBinding
-from research_pipeline.runtime.lean_native_data import _bounds, _projector
-from research_pipeline.runtime.lean_native_inputs import _calendar_events
+from research_pipeline.runtime.lean.native_data import _bounds, _projector
+from research_pipeline.runtime.lean.native_data import _calendar_events
 
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -37,7 +37,7 @@ def test_publication_weekend_and_revisions_use_separate_clocks():
 
 def test_event_batches_share_dates_but_keep_each_revision_clock(monkeypatch):
     import pyarrow as pa
-    from research_pipeline.runtime import lean_native_data as module
+    from research_pipeline.runtime.lean import native_data as module
     plan = _plan(clocks=(("pub_date", True),), revision=NS(order_fields=("revision_at",)))
     binding = LeanDataBinding(binding_id="income", input_port="research", request_id="income",
         kind="event", resolution="event", columns=("event_date", "pub_date", "amount"),
@@ -127,7 +127,7 @@ def test_futures_segment_edges_are_independent_clock_events():
 
 
 def test_settlement_tail_advances_clock_without_extending_trading_windows():
-    from research_pipeline.runtime.lean_native_inputs import _calendar_windows
+    from research_pipeline.runtime.lean.native_data import _calendar_windows
     strategy = {"end_at": "2026-11-10T09:30:00+08:00", "sessions": [{
         "start_at": "2026-11-09T09:00:00+08:00", "end_at": "2026-11-09T15:00:00+08:00"}]}
     assert _calendar_events(strategy)[-1] == strategy["end_at"]
@@ -143,7 +143,7 @@ def test_intraday_clock_does_not_add_session_edges_outside_execution():
 
 
 def test_primary_minute_freezes_shared_source_without_opening_a_reader(tmp_path, monkeypatch):
-    from research_pipeline.runtime import lean_native_inputs as module
+    from research_pipeline.runtime.lean import native_data as module
     scan = NS(start_at=datetime(2026, 11, 9, tzinfo=ZONE),
               end_at=datetime(2026, 11, 9, 15, tzinfo=ZONE), as_of=datetime(2026, 11, 9, 15, tzinfo=ZONE))
     market = NS(plan=scan, dataset=NS(instruments=("000001.XSHE", "600000.XSHG")),
@@ -167,8 +167,8 @@ def test_primary_minute_freezes_shared_source_without_opening_a_reader(tmp_path,
 
 def test_daily_universe_streams_complete_cross_section_and_caches_date_mapping(monkeypatch):
     import pyarrow as pa
-    from research_pipeline.runtime import lean_native_data as module
-    from research_pipeline.runtime.lean_native_data import NativeDataBinding
+    from research_pipeline.runtime.lean import native_data as module
+    from research_pipeline.runtime.lean.native_data import NativeDataBinding
     calls, mappings = [], []
     dates = (date(2026, 11, 6), date(2026, 11, 9))
     plan = _plan()
@@ -208,8 +208,8 @@ def test_daily_universe_streams_complete_cross_section_and_caches_date_mapping(m
 
 def test_ordered_duckdb_universe_bounds_scan_and_closes_cancelled_cursor():
     import pyarrow as pa
-    from research_pipeline.runtime import lean_native_data as module
-    from research_pipeline.runtime.lean_native_data import NativeDataBinding
+    from research_pipeline.runtime.lean import native_data as module
+    from research_pipeline.runtime.lean.native_data import NativeDataBinding
 
     days = tuple(date(2026, 11, day) for day in range(1, 12))
     symbols = ("000001.XSHE", "600000.XSHG")

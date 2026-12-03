@@ -259,26 +259,6 @@ def load_declarative_catalog(
     return DeclarativeCatalog(baseline, manifest, tuple(contracts), tuple(decisions))
 
 
-def load_default_declarative_catalog() -> DeclarativeCatalog:
-    """加载宿主额外提供的默认声明；公开发行包不附带数据源 Catalog。"""
-
-    definitions = resources.files("research_pipeline.catalog").joinpath("definitions")
-    try:
-        with resources.as_file(definitions.joinpath("market.yaml")) as market_path:
-            with resources.as_file(definitions.joinpath("finance_factor.yaml")) as finance_path:
-                with resources.as_file(definitions.joinpath("factor_database.yaml")) as factor_path:
-                    with resources.as_file(definitions.joinpath("approvals.yaml")) as approval_path:
-                        return load_declarative_catalog(
-                            (market_path, finance_path, factor_path),
-                            approval_path=approval_path,
-                        )
-    except FileNotFoundError as exc:
-        raise CatalogParseError(
-            "公开发行包不附带默认 Catalog 声明；请使用 "
-            "load_declarative_catalog(<声明文件>, approval_path=<审批文件>)"
-        ) from exc
-
-
 def _load_approvals(path: Path) -> tuple[tuple[ApprovalDecision, ...], object]:
     payload = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
     if not isinstance(payload, dict) or set(payload) != {"approval_version", "decisions"}:
@@ -835,4 +815,4 @@ def re_escape(value: str) -> str:
     return re.escape(value)
 
 
-__all__ = ["DeclarativeCatalog", "load_declarative_catalog", "load_default_declarative_catalog"]
+__all__ = ["DeclarativeCatalog", "load_declarative_catalog"]

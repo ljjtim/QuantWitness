@@ -81,7 +81,7 @@
         "research_pipeline/src/research_pipeline/data_plane/verification_lifecycle.py::RunScopedArtifactVerification",
         "research_pipeline/src/research_pipeline/application/grid_data.py::_materialize_or_load_data",
         "research_pipeline/src/research_pipeline/runtime/recovery.py::plan_resume",
-        "research_pipeline/src/research_pipeline/runtime/execution_service.py::_reuse_cross_run_checkpoint",
+        "research_pipeline/src/research_pipeline/runtime/reconciliation.py::CheckpointReconciler",
         "research_pipeline/src/research_pipeline/runtime/required_run_reuse.py::prepare_required_run_reuse",
         "research_pipeline/src/research_pipeline/runtime/failed_run_reuse.py::prepare_failed_run_reuse",
         "research_pipeline/src/research_pipeline/cli/parser.py::_add_runtime"

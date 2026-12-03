@@ -211,7 +211,8 @@ def test_real_powershell_invocation_and_failure(sources):
     assert not (home / "source-sync.json").exists()
 
 
-def test_refresh_runtime_copies_declaration_and_bundles_without_changing_research(tmp_path, monkeypatch):
+@pytest.mark.parametrize("single_file", [False, True])
+def test_refresh_runtime_copies_declaration_and_bundles_without_changing_research(tmp_path, monkeypatch, single_file):
     import research_pipeline.packages as packages
     import research_pipeline.platform.lean_runtime as runtime
     from research_pipeline.packages.models import ResearchPackage
@@ -235,11 +236,18 @@ def test_refresh_runtime_copies_declaration_and_bundles_without_changing_researc
                 inputs=[dict(input_port=port) for port in ("bars", "snapshot")])
     research = dict(graph={"nodes": [node]}, requests=[{"request_id": "original"}],
                     result={"tables": [{"table_id": "custom_daily"}]})
-    for name in PACKAGE_FILES:
-        target = source / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(research if name == "spec/research.yaml" else {}), encoding="utf-8")
-    original = (source / "spec/research.yaml").read_bytes()
+    if single_file:
+        source.mkdir()
+        relative = "research_package.yaml"
+        (source / relative).write_text(json.dumps(dict(package={}, sources=[], localization=[], spec=research)),
+                                       encoding="utf-8")
+    else:
+        relative = "spec/research.yaml"
+        for name in PACKAGE_FILES:
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(research if name == relative else {}), encoding="utf-8")
+    original = (source / relative).read_bytes()
     bundle = tmp_path / "bundles/bundle"
     bundle.mkdir(parents=True)
     (bundle / "manifest.json").write_text("{}", encoding="utf-8")
@@ -254,11 +262,16 @@ def test_refresh_runtime_copies_declaration_and_bundles_without_changing_researc
     monkeypatch.setattr(runtime, "freeze_lean_runtime", lambda root: new_lock)
     monkeypatch.setattr(ResearchPackage, "build", lambda **kwargs: SimpleNamespace(**kwargs))
     summary, prepared = prepare.prepare_package(source, tmp_path / "output", home, refresh_runtime=True)
-    assert (source / "spec/research.yaml").read_bytes() == original
+    assert (source / relative).read_bytes() == original
     assert prepared.spec_payload["graph"]["nodes"][0]["parameters"]["lean_runtime"] == new_lock
     assert prepared.spec_payload["result"] == research["result"]
     assert prepared.spec_payload["requests"] == [{"request_id": "original", "filters": [], "limit": None}]
-    assert prepare.read_mapping(Path(summary["package"]) / "spec/research.yaml")["requests"] == research["requests"]
+    output_package = Path(summary["package"])
+    payload = prepare.read_mapping(output_package / relative)
+    if single_file:
+        assert not (output_package / "spec/research.yaml").exists()
+        payload = payload["spec"]
+    assert payload["requests"] == research["requests"]
     assert prepared.metric_contract is package.metric_contract
     assert Path(summary["package"]) == tmp_path / "output/package"
     assert Path(summary["bundles"][0]) == tmp_path / "output/bundles/bundle"

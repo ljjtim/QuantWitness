@@ -40,7 +40,7 @@ def test_complete_and_partial_minutes_share_declared_window_metric_semantics():
 
 @pytest.mark.parametrize("terminal_cash", [0, 10])
 def test_delisted_terminal_observation_projects_value_cash_and_actual_time(terminal_cash):
-    from research_pipeline.platform.lean_result_projection import lean_research_daily
+    from research_pipeline.platform.lean_contract import lean_research_daily
 
     daily = [{"date": "2024-01-08", "equity": 100, "cash": 0,
               "valuation_at": "2024-01-08T15:00:00+08:00", "equity_semantics": "session_close_mark"}]
@@ -178,7 +178,7 @@ def test_runtime_publishes_typed_metrics_and_preserves_stage_timings(tmp_path, m
     import pyarrow.parquet as pq
     from research_pipeline.platform.lean_contract import LEAN_SUPPORT_PATHS
     from research_pipeline.runtime.external_artifact import ExternalArtifactStore
-    from research_pipeline.runtime.lean_strategy_execution import _publish_lean_output
+    from research_pipeline.runtime.lean.execution import _publish_lean_output
 
     root = tmp_path / "lean"
     root.mkdir()
@@ -245,7 +245,7 @@ def test_runtime_publishes_typed_metrics_and_preserves_stage_timings(tmp_path, m
 def test_publication_decimal_width_preserves_nested_and_top_level_values(tmp_path, monkeypatch, across_batches):
     import duckdb
     import pyarrow.parquet as pq
-    from research_pipeline.runtime.lean_strategy_execution import _publish_execution_rows
+    from research_pipeline.runtime.lean.execution import _publish_execution_rows
 
     small = "0.1234567890123456789012345678"
     large = "12345678901234567890123456789"

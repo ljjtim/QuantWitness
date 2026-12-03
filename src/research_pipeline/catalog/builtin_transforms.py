@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
-from research_pipeline.platform.builtin_transforms import lag_values
+from collections.abc import Sequence
 
 from .transforms import TransformDescriptor, describe_transform
+
+
+def lag_values(values: Sequence[object], *, periods: int) -> tuple[object | None, ...]:
+    """按输入顺序产生严格向后位移，不跨越到未来观测。"""
+
+    if type(periods) is not int or periods < 1:
+        raise ValueError("periods 必须是正整数")
+    prefix = (None,) * min(periods, len(values))
+    return (*prefix, *tuple(values)[: max(0, len(values) - periods)])
 
 
 LAG_CLOSE_PARAMETERS = {

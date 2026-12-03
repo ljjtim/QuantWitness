@@ -15,7 +15,7 @@
       "w": 240,
       "h": 90,
       "kind": "human",
-      "detail": "可由人填写或由 AI 辅助起草；用 ResearchPackage 保存。",
+      "detail": "可由人填写或由 AI 辅助起草；支持四文件目录或 --single-file 单文件 ResearchPackage。",
       "source": "src/research_pipeline/packages/lint.py"
     },
     {
@@ -170,7 +170,7 @@
         ]
       ],
       "label_pos": [
-        1090,
+        1065,
         445
       ]
     }

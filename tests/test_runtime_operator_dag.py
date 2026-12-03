@@ -77,7 +77,7 @@ def test_runtime_reuses_validated_recipe_parameters_without_reopening_plan(tmp_p
     })
     recipe = OperatorGraphRecipe.build(graph_id="memory_test", nodes=(node,))
     captured = {}
-    monkeypatch.setattr(research_run, "_write_or_verify_runtime_invocation", lambda *args: None)
+    monkeypatch.setattr(research_run, "_write_or_verify_runtime_invocation", lambda *args, **kwargs: None)
     class CapturedEnvironment(Exception):
         pass
     def capture(**kwargs):
@@ -1279,12 +1279,12 @@ def test_formal_rerun_imports_verified_upstream_into_independent_child(
     )
     import research_pipeline.runtime.external_artifact as external_module
     source_reads = []
-    original_hash = external_module._sha256
+    original_hash = external_module.file_sha256
     def hash_file(path):
         if parent in path.parents:
             source_reads.append(path)
         return original_hash(path)
-    monkeypatch.setattr(external_module, "_sha256", hash_file)
+    monkeypatch.setattr(external_module, "file_sha256", hash_file)
     recovery = service.prepare_rerun_from(
         dag=dag,
         parent_run_root=parent,

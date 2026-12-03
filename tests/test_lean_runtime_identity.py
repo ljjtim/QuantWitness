@@ -302,7 +302,7 @@ def test_existing_lean_preparation_defers_content_check_to_execution(installatio
     import importlib.util
     import research_pipeline.packages as packages
     from research_pipeline.packages.store import PACKAGE_FILES
-    from research_pipeline.runtime import lean_strategy_execution as execution
+    from research_pipeline.runtime.lean import execution as execution
 
     path = Path(__file__).resolve().parents[1] / "integrations/lean/prepare.py"
     spec = importlib.util.spec_from_file_location("lean_existing_prepare", path)

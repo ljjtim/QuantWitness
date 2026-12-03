@@ -13,7 +13,7 @@ from research_pipeline.runtime import (
     PartitionSpec, ResourceBudget, RetryPolicy, RuntimeIntegrityError,
     RuntimeProjection, RuntimeWorkerError, plan_rerun_from, plan_resume,
 )
-from research_pipeline.runtime.execution_service import _require_sampled_resources
+from research_pipeline.runtime.resource_governor import _require_sampled_resources
 from research_pipeline.runtime.liveness import (
     RuntimeLiveness, read_runtime_liveness, require_inactive_owner, runtime_owner_alive,
 )

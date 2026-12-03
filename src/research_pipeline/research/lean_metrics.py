@@ -11,11 +11,15 @@ from statistics import fmean, pstdev
 
 import pyarrow as pa
 
-from research_pipeline.platform.metric_contracts import MetricDefinition, MetricMeasurementSemantics
-from research_pipeline.platform.lean_contract import LEAN_ARTIFACT_TYPE, LEAN_METRICS_SCHEMA_ID
-from research_pipeline.platform.lean_result_projection import (
-    LEAN_METRIC_VERSION, _number, lean_research_daily, lean_trade_totals,
+from research_pipeline.platform.lean_contract import (
+    LEAN_ARTIFACT_TYPE,
+    LEAN_METRIC_VERSION,
+    LEAN_METRICS_SCHEMA_ID,
+    _number,
+    lean_research_daily,
+    lean_trade_totals,
 )
+from research_pipeline.platform.metric_contracts import MetricDefinition, MetricMeasurementSemantics
 
 
 ANNUAL_SESSIONS = 252

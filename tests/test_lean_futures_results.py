@@ -187,9 +187,9 @@ def test_result_closure_requires_all_eight_current_tables():
 
 
 def test_publisher_seals_eight_typed_tables_and_terminal_metrics(tmp_path):
-    from research_pipeline.platform.lean_execution_schema import LEAN_EXECUTION_SCHEMAS
+    from research_pipeline.platform.lean_contract import LEAN_EXECUTION_SCHEMAS
     from research_pipeline.runtime.external_artifact import ExternalArtifactStore
-    from research_pipeline.runtime.lean_strategy_execution import _publish_lean_output
+    from research_pipeline.runtime.lean.execution import _publish_lean_output
     daily, orders, fills, events, account = futures_case()
     for path in LEAN_SUPPORT_PATHS:
         (tmp_path/Path(path).name).write_text("{}", encoding="utf-8")

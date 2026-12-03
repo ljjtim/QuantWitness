@@ -77,7 +77,8 @@ def diagnose_research_package(root: str | Path, *, documents: PackageDocuments |
     if package is not None:
         file = "package.yaml"
         mapping(file, "", package, store._PACKAGE_KEYS)
-        if package.get("builder_id") == store.OPERATOR_GRAPH_BUILDER_ID:
+        if (package.get("builder_id") == store.OPERATOR_GRAPH_BUILDER_ID
+                or store.package_declaration_files(directory) == (store.SINGLE_PACKAGE_FILE,)):
             check(file, "$layout", lambda: store._validate_declarative_layout(directory), code="package_layout_invalid")
         for field in sorted(store._PACKAGE_KEYS - {"metric_contract", "claim_contract"}):
             if field in package:
@@ -122,6 +123,18 @@ def diagnose_research_package(root: str | Path, *, documents: PackageDocuments |
                 check(file, "graph", lambda: OperatorGraphRecipe.from_dict(spec["graph"]))
             if "research_semantics" in spec and spec["research_semantics"] is not None:
                 check(file, "research_semantics", lambda: ResearchSemantics.from_dict(spec["research_semantics"]))
+    if store.package_declaration_files(directory) == (store.SINGLE_PACKAGE_FILE,):
+        for issue in issues:
+            file, field = issue["file"], issue["field"]
+            section = store._SINGLE_SECTIONS[file]
+            if file == "sources/sources.yaml" and field.startswith("sources"):
+                field = field.removeprefix("sources")
+            elif file == "localization.yaml" and field.startswith("decisions"):
+                field = field.removeprefix("decisions")
+            if field not in {"", "$", "$layout"}:
+                section += field if field.startswith("[") else f".{field}"
+            issue.update(file=store.SINGLE_PACKAGE_FILE, field=section,
+                         action=f"修正 {store.SINGLE_PACKAGE_FILE} 的 {section} 声明后重新运行 package lint。")
     return sorted(issues, key=lambda issue: (issue["file"], issue["field"], issue["code"], issue["message"]))
 
 

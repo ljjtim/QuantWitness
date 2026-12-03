@@ -107,7 +107,7 @@ python -m research_pipeline --help
 
 ## 从可复现的小改动参与
 
-先按[入门教程](docs/workspace-quickstart.md)运行一个公开合成项目，再选择与该项目受影响的改动：
+先按[入门教程](docs/getting-started.md#workspace-quickstart)运行一个公开合成项目，再选择与该项目受影响的改动：
 
 | 改动 | 推荐交付 |
 | --- | --- |
@@ -121,4 +121,4 @@ python -m research_pipeline --help
 
 首次使用的自动化验收与真人体验分别记录。真人体验至少覆盖首次报告、一次参数修改和一次错误定位。记录耗时、手工编辑位置和需要维护者帮助的地方。自动化通过不能替代这份体验记录。
 
-普通 Workspace execute 合并准备与准入，独立 package lint 保留为主动诊断。自定义指标写入 spec/research.yaml 的 metric_definitions 列表，采用 MetricDefinition.to_dict() 格式。公共结果消费接口见 docs/evidence.md。
+普通 Workspace execute 合并准备与准入，独立 package lint 保留为主动诊断。自定义指标写入 spec/research.yaml 的 metric_definitions 列表，采用 MetricDefinition.to_dict() 格式。公共结果消费接口见 docs/results-and-evidence.md。

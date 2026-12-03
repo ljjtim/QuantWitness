@@ -349,11 +349,35 @@ def _typed_canonical_value(value: object) -> object:
     )
 
 
+def load_yaml_text(text: str) -> object:
+    """优先走 JSON 快路径，再回退到 LibYAML CSafeLoader，降低大型研究包解析耗时。"""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        import yaml
+
+        return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
+def dump_yaml_text(value: object) -> str:
+    """优先使用 LibYAML CSafeDumper 序列化 YAML，保持与 safe_dump 语义一致。"""
+    import yaml
+
+    return yaml.dump(
+        value,
+        Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper),
+        allow_unicode=True,
+        sort_keys=False,
+    )
+
+
 __all__ = [
     "CANONICAL_JSON_V1_VERSION",
     "TYPED_CANONICAL_V1_VERSION",
     "canonical_json",
+    "dump_yaml_text",
     "fingerprint",
+    "load_yaml_text",
     "typed_canonical_bytes",
     "typed_canonical_hash",
 ]

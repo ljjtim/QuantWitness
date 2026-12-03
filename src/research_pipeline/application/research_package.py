@@ -9,7 +9,7 @@ def _execute(args, *, documents=None) -> dict[str, object]:
     if args.package_command == "init":
         from research_pipeline.packages import initialize_research_package
 
-        path = initialize_research_package(args.destination)
+        path = initialize_research_package(args.destination, single_file=getattr(args, "single_file", False))
         return {
             "package_path": str(path),
             "next_action": "填写来源、本土化和研究规格后运行 package lint。",

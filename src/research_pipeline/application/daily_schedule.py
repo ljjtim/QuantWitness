@@ -1,11 +1,8 @@
 """准入后读取排程所需的日期和证券键，冻结到同一份研究计划。"""
-from collections import defaultdict
 from dataclasses import replace
-from datetime import date
-from sys import getsizeof
 
 from research_pipeline.data_plane.query_ir import DateRangeV1, QueryPurpose
-from research_pipeline.platform.daily_schedule import freeze_schedule, schedule_requests
+from research_pipeline.platform.daily_schedule import collect_schedule_keys, freeze_schedule, schedule_requests
 
 
 def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args):
@@ -46,7 +43,7 @@ def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args)
                     raise ValueError("日频排程须使用日频数据集归档")
                 batches = dataset.iter_batches(columns=columns,
                                                batch_size=min(source.query.budget.batch_size, dataset.max_batch_rows))
-                keys_by_request[key] = _collect_keys(batches, budgets[key].memory_bytes)
+                keys_by_request[key] = collect_schedule_keys(batches, budgets[key].memory_bytes)
             else:
                 from research_pipeline.data_plane.direct_sources import no_spill_budget, open_projected_stream
                 paths = _source_database_map(data_db=args.data_db, source_db=getattr(args, "source_db", ()))
@@ -54,7 +51,7 @@ def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args)
                 before = _database_fingerprint(path)
                 budget, estimate = no_spill_budget(budgets[key], estimates[key])
                 with open_projected_stream(path, source, budget, estimate, columns=columns, filters=()) as batches:
-                    keys_by_request[key] = _collect_keys(batches, budgets[key].memory_bytes)
+                    keys_by_request[key] = collect_schedule_keys(batches, budgets[key].memory_bytes)
                 if _database_fingerprint(path) != before:
                     raise ValueError("日频排程准备期间来源发生变化")
                 facts = {"database": str(path), **before}
@@ -66,21 +63,6 @@ def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args)
                 {admitted[key].source_profile for key in requests})}
         nodes[node.node_id] = replace(node, parameters={**node.parameters, "causal_plan": frozen})
     return nodes
-
-
-def _collect_keys(batches, memory_bytes):
-    keys = defaultdict(set)
-    instruments = {}
-    for batch in batches:
-        for day, code in zip(batch.column(0).to_pylist(), batch.column(1).to_pylist(), strict=True):
-            if type(day) is not date or not isinstance(code, str) or not code:
-                raise ValueError("排程键须为非空日期和证券代码")
-            keys[day].add(instruments.setdefault(code, code))
-        used = (getsizeof(keys) + getsizeof(instruments) + sum(map(getsizeof, instruments))
-                + sum(getsizeof(day) + getsizeof(group) for day, group in keys.items()))
-        if used + batch.nbytes > memory_bytes:
-            raise ValueError("日频排程证券日期键超过来源节点内存预算")
-    return {day.isoformat(): group for day, group in keys.items()}
 
 
 def verify_schedule_sources(recipe, args):

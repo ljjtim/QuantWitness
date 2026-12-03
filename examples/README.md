@@ -27,7 +27,7 @@
 
 [lean_futures](lean_futures/README.md)提供双合约人民币期货的日线与一分钟合成包。覆盖共享资金、同合约双向仓、平昨仓与独立结算。输入、会话规则、Catalog和归档均由生成器创建。
 
-推荐从[换手率因子教程](turnover_factor/README.md)开始，按 [Workspace 合成研究入门](../docs/workspace-quickstart.md) 完成第一次报告和样本变体比较。本页的 4 个基础合成项目展示不同研究类型的扩展方式。这里的可执行文件随完整公开源码提供，wheel 不包含示例源码。
+推荐从[换手率因子教程](turnover_factor/README.md)开始，按 [Workspace 合成研究入门](../docs/getting-started.md#workspace-quickstart) 完成第一次报告和样本变体比较。本页的 4 个基础合成项目展示不同研究类型的扩展方式。这里的可执行文件随完整公开源码提供，wheel 不包含示例源码。
 
 这里放四个可以独立分发的合成研究项目：
 

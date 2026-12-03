@@ -192,7 +192,7 @@ internal sealed partial class FrozenMinuteParquetStore : IDisposable
                     var rows = Rows(partition, code);
                     if (rows == null) break;
                     var first = FirstAfter(rows.Bars, cursor);
-                    var stop = Math.Min(FirstAfter(rows.Bars, end), first + 64);
+                    var stop = Math.Min(FirstAfter(rows.Bars, end), first + 240);
                     if (stop <= first) break;
                     batch = rows.Bars[first..stop];
                 }
@@ -662,28 +662,50 @@ internal sealed partial class FrozenMinuteParquetStore : IDisposable
         if (_cachedBytes + bytes + barsBytes + scratch > _memory) return null;
         var ends = new DateTime[checked((int)count)];
         var columns = new double[5][];
-        var timeBuffer = new DateTime?[ChunkSize];
-        var valueBuffer = new double?[ChunkSize];
-        using (var times = group.Column(month.Columns["dt"]).LogicalReader<DateTime?>())
+        DateTime?[] timeBuffer = null;
+        double?[] valueBuffer = null;
+        using (var timeColumn = group.Column(month.Columns["dt"]))
         {
-            for (var offset = 0; offset < ends.Length; offset += ChunkSize)
+            if (timeColumn.ColumnDescriptor.MaxDefinitionLevel == 0)
             {
-                var length = Math.Min(ChunkSize, ends.Length - offset);
-                if (times.ReadBatch(timeBuffer.AsSpan(0, length)) != length)
+                using var times = timeColumn.LogicalReader<DateTime>();
+                if (times.ReadBatch(ends.AsSpan()) != ends.Length)
                     throw new EndOfStreamException("分钟 Parquet 未交付完整行组时间");
-                for (var i = 0; i < length; i++) ends[offset + i] = timeBuffer[i].GetValueOrDefault();
+            }
+            else
+            {
+                timeBuffer = new DateTime?[ChunkSize];
+                using var times = timeColumn.LogicalReader<DateTime?>();
+                for (var offset = 0; offset < ends.Length; offset += ChunkSize)
+                {
+                    var length = Math.Min(ChunkSize, ends.Length - offset);
+                    if (times.ReadBatch(timeBuffer.AsSpan(0, length)) != length)
+                        throw new EndOfStreamException("分钟 Parquet 未交付完整行组时间");
+                    for (var i = 0; i < length; i++) ends[offset + i] = timeBuffer[i].GetValueOrDefault();
+                }
             }
         }
         for (var i = 0; i < columns.Length; i++)
         {
             var values = new double[ends.Length];
-            using var column = group.Column(month.Columns[_numericColumns[i]]).LogicalReader<double?>();
-            for (var offset = 0; offset < ends.Length; offset += ChunkSize)
+            using var colReader = group.Column(month.Columns[_numericColumns[i]]);
+            if (colReader.ColumnDescriptor.MaxDefinitionLevel == 0)
             {
-                var length = Math.Min(ChunkSize, ends.Length - offset);
-                if (column.ReadBatch(valueBuffer.AsSpan(0, length)) != length)
+                using var column = colReader.LogicalReader<double>();
+                if (column.ReadBatch(values.AsSpan()) != values.Length)
                     throw new EndOfStreamException("分钟 Parquet 未交付完整行组行情");
-                for (var j = 0; j < length; j++) values[offset + j] = valueBuffer[j] ?? double.NaN;
+            }
+            else
+            {
+                valueBuffer ??= new double?[ChunkSize];
+                using var column = colReader.LogicalReader<double?>();
+                for (var offset = 0; offset < ends.Length; offset += ChunkSize)
+                {
+                    var length = Math.Min(ChunkSize, ends.Length - offset);
+                    if (column.ReadBatch(valueBuffer.AsSpan(0, length)) != length)
+                        throw new EndOfStreamException("分钟 Parquet 未交付完整行组行情");
+                    for (var j = 0; j < length; j++) values[offset + j] = valueBuffer[j] ?? double.NaN;
+                }
             }
             columns[i] = values;
         }

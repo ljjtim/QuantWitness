@@ -115,10 +115,12 @@ class FrozenRequest:
         return Path(value.replace("\\", "/"))
 
     def _materials(self):
+        from research_pipeline.packages.store import package_declaration_files
+
         binding = self.payload["runtime_binding"]
         selected = {}
         package = self._local_path(self.payload["base_package"])
-        for relative in ("package.yaml", "localization.yaml", "sources/sources.yaml", "spec/research.yaml"):
+        for relative in package_declaration_files(package):
             selected["package/" + relative] = (package / relative).read_text(encoding="utf-8")
         source = self._local_path(self.payload["editable_source_root"])
         fixed = sorted(path for path in source.rglob("*.py") if path.relative_to(source).as_posix() != "compute.py")

@@ -60,10 +60,9 @@ _WORKER_HELPER_FILES = (
     "project_table_input.py", "project_output.py", "walk_forward_model_execution.py", "project_causal.py",
     "project_causal_worker.py", "project_causal_execution.py", "artifact_lifecycle.py",
     "project_causal_minute.py", "causal_facts_codec.py", "causal_worker_session.py",
-    "worker_process_session.py", "lean_strategy_execution.py", "lean_execution_writer.py",
-    "lean_strategy_inputs.py", "lean_market_source.py", "lean_minute_parquet.py",
-    "lean_financial_day.py", "lean_futures_inputs.py", "lean_native_data.py",
-    "lean_native_direct.py", "lean_native_inputs.py", "portfolio_target_inputs.py",
+    "worker_process_session.py", "portfolio_target_inputs.py",
+    "lean/__init__.py", "lean/market_io.py", "lean/native_data.py", "lean/inputs.py", "lean/execution.py",
+    "lean_financial_day.py", "lean_native_direct.py",
 )
 _SNAPSHOT_EXCLUDED_HELPERS = frozenset({
     "walk_forward_model_execution.py", "project_causal.py",
@@ -72,18 +71,17 @@ _SNAPSHOT_EXCLUDED_HELPERS = frozenset({
     "portfolio_target_inputs.py",
 })
 _STRATEGY_CONTRACT_FILES = (
-    "domain/strategy_declaration.py", "domain/lean_algorithm.py",
-    "results/contracts.py", "platform/lean_contract.py", "platform/lean_native_support.py",
-    "platform/lean_execution_schema.py", "platform/lean_result_projection.py", "research/lean_metrics.py",
-    "platform/lean_runtime.py", "platform/daily_projection.py", "extensions/project_bundle.py", "data_plane/dataset_files.py",
-    "data_plane/dataset_artifacts.py", "data_plane/direct_sources.py", "data_plane/archive_read.py",
-    "data_plane/providers/epoch_date.py", "data_plane/providers/sql.py", "lean_data.py",
+    "domain/strategy_declaration.py", "results/contracts.py", "platform/daily_projection.py",
+    "extensions/project_bundle.py", "data_plane/dataset_files.py", "data_plane/dataset_artifacts.py",
+    "data_plane/direct_sources.py", "data_plane/archive_read.py", "data_plane/providers/epoch_date.py",
+    "data_plane/providers/sql.py",
 )
-_SNAPSHOT_EXCLUDED_CONTRACTS = frozenset({
-    "lean_algorithm.py", "lean_contract.py", "lean_native_support.py",
-    "lean_execution_schema.py", "lean_result_projection.py",
-    "lean_metrics.py", "lean_runtime.py", "lean_data.py",
-})
+_SNAPSHOT_EXCLUDED_CONTRACTS = (
+    "domain/lean_algorithm.py", "platform/lean_contract.py", "research/lean_metrics.py",
+    "platform/lean_runtime.py", "lean_data.py",
+    "domain/corporate_action_source.py", "domain/financial_events.py",
+    "data_plane/minute_adjustment.py", "runtime/adapters/minute_adjustment.py",
+)
 _CAUSAL_WORKER_HELPERS = frozenset({
     "project_causal.py", "project_causal_worker.py",
     "project_causal_execution.py", "project_causal_minute.py",
@@ -112,6 +110,10 @@ def project_worker_adapter_hash(manifest=None) -> str:
         source = path.read_bytes()
         return hashlib.sha256(source.replace(b"\r\n", b"\n") if snapshot_only else source).hexdigest()
 
+    strategy_contracts = _STRATEGY_CONTRACT_FILES
+    if uses_lean and not snapshot_only:
+        strategy_contracts += _SNAPSHOT_EXCLUDED_CONTRACTS
+
     payload = {
         "contract_version": (
             "project-snapshot-worker-adapter-code-v2" if snapshot_only
@@ -120,16 +122,15 @@ def project_worker_adapter_hash(manifest=None) -> str:
         "runtime_bridge_sha256": source_digest(runtime_path),
         "worker_adapter_sha256": source_digest(worker_path),
         "helpers": {
-            name: source_digest(runtime_path.with_name(name))
+            name: source_digest(runtime_path.parent / name)
             for name in _WORKER_HELPER_FILES
             if (not snapshot_only or name not in _SNAPSHOT_EXCLUDED_HELPERS)
-            and (uses_lean or not name.startswith("lean_"))
-            and (uses_causal or name not in _CAUSAL_WORKER_HELPERS)
+            and (uses_lean or not name.startswith(("lean/", "lean_")))
+            and (uses_causal or name not in _CAUSAL_WORKER_HELPERS or (uses_lean and name == "project_causal.py"))
         },
         "strategy_contracts": {
             name: hashlib.sha256(runtime_path.parent.parent.joinpath(name).read_bytes()).hexdigest()
-            for name in _STRATEGY_CONTRACT_FILES
-            if (uses_lean and not snapshot_only) or name.rsplit("/", 1)[-1] not in _SNAPSHOT_EXCLUDED_CONTRACTS
+            for name in strategy_contracts
         },
         "resource_contracts": {
             name: hashlib.sha256(

@@ -47,12 +47,30 @@ __all__ = ["REPORT_DOCUMENT_VERSION", "write_result_report"]
 def prepare_qlib_request(args):
     """在读取 Result 前检查 HTML 参数，并确定需要读取的表。"""
     request_path = getattr(args, "request", None)
+    max_rows = getattr(args, "max_rows", None)
+    memory_mb = getattr(args, "memory_mb", None)
+    if max_rows is not None or memory_mb is not None:
+        if args.format != "html" or request_path:
+            raise ValueError("--max-rows 和 --memory-mb 仅适用于 --format html，且与 --request 互斥")
+        if any(type(value) is not int or value <= 0 for value in (max_rows, memory_mb) if value is not None):
+            raise ValueError("--max-rows 和 --memory-mb 必须为正整数")
     if args.format == "html":
-        if not args.output or not request_path:
-            raise ValueError("HTML 报告必须给 --output 和 --request")
-        from research_pipeline.evidence.qlib_report import load_report_request
+        if not args.output:
+            raise ValueError("HTML 报告必须给 --output")
+        if request_path:
+            from research_pipeline.evidence.qlib_report import load_report_request
 
-        return load_report_request(request_path)
+            return load_report_request(request_path)
+        from research_pipeline.evidence.lean_report import build_default_lean_report_request
+        from research_pipeline.results.delivery import inspect_result_bundle
+
+        budget = {}
+        if max_rows is not None:
+            budget["max_rows"] = max_rows
+        if memory_mb is not None:
+            budget["memory_bytes"] = memory_mb * 1024 * 1024
+        bundle = inspect_result_bundle(args.result, result_store=getattr(args, "result_store", None))
+        return build_default_lean_report_request(bundle, **budget)
     if request_path:
         raise ValueError("--request 仅适用于 --format html")
     return None

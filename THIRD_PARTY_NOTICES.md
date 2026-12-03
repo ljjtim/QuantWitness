@@ -7,7 +7,7 @@ QuantWitness 自有代码采用 [Apache-2.0](LICENSE)。Qlib、RD-Agent 及其�
 - 上游：[microsoft/qlib](https://github.com/microsoft/qlib)。当前接入版本为 `pyqlib==0.9.7`。
 - 许可证：MIT。版权归 Microsoft Corporation。随本仓库保存的原始正文见 [Qlib MIT 许可证](licenses/QLIB-MIT.txt)，上游对应 [v0.9.7/LICENSE](https://github.com/microsoft/qlib/blob/v0.9.7/LICENSE)。
 - 使用方式：通过依赖导入模型、数据集与处理器接口；项目示例调用 Qlib 表达式、Alpha158/Alpha360 特征定义，以及风险模型和组合优化组件。
-- 主要接入位置：`src/research_pipeline/research/modeling/`、`examples/qlib_portfolio/extension/expressions.py`、`project_extensions/qlib_portfolio_risk/optimizer.py`。
+- 主要接入位置：`src/research_pipeline/research/modeling/`、`examples/qlib_portfolio/extension/expressions.py`、`examples/qlib_risk/extension/optimizer.py`。
 
 QuantWitness 管理外层研究配置、数据时点、执行和验证；调用 Qlib 组件不表示本项目原创了这些算法。若再分发 Qlib 的源码副本、修改版或其中实质部分，应同时保留上游版权与 MIT 许可声明。分发包含依赖的环境或镜像时，也应保留依赖包自带的许可文件。
 

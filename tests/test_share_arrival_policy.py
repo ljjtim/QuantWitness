@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from research_pipeline.domain import CorporateAction, DomainContractError
-from research_pipeline.runtime.lean_strategy_inputs import _actions
+from research_pipeline.runtime.lean.inputs import _actions
 from research_pipeline.domain.corporate_action_source import (
     CorporateActionRecordPosition, compile_cn_stock_corporate_action_rows,
     compile_corporate_action, compile_corporate_action_share_arrival,

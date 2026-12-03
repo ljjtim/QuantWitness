@@ -935,8 +935,10 @@ def load_project_operator_declaration(
     declaration_path = Path(path).resolve(strict=True)
     if declaration_path.suffix.lower() not in {".json", ".yaml", ".yml"}:
         raise ExtensionError("项目算子薄声明必须是 YAML 或 JSON")
+    from research_pipeline.platform.canonical import load_yaml_text
+
     try:
-        payload = yaml.safe_load(declaration_path.read_text(encoding="utf-8"))
+        payload = load_yaml_text(declaration_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ExtensionError("项目算子薄声明无法读取") from exc
     if not isinstance(payload, Mapping):

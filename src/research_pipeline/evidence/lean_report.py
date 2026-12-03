@@ -1,23 +1,36 @@
 """从正式Result生成自包含LEAN收益和成交报告。"""
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 import html
 import json
 import math
-from typing import Mapping
+from typing import Mapping, Sequence
 
-from research_pipeline.platform.lean_contract import LEAN_METRICS_SCHEMA_ID, LEAN_SCHEMA_IDS
-from research_pipeline.platform.lean_result_projection import (
-    LEAN_METRIC_VERSION, is_lean_futures_row, lean_research_daily, lean_trade_totals,
+from research_pipeline.platform.lean_contract import (
+    LEAN_ARTIFACT_TYPE,
+    LEAN_METRIC_VERSION,
+    LEAN_METRICS_SCHEMA_ID,
+    LEAN_SCHEMA_IDS,
+    decode_lean_execution_row,
+    is_lean_futures_row,
+    lean_research_daily,
+    lean_trade_totals,
 )
-from research_pipeline.platform.lean_execution_schema import decode_lean_execution_row
 from research_pipeline.results import DatasetFilter
+from research_pipeline.results.contracts import QLIB_MODEL_INVENTORY_SCHEMA_ID
 
 
 LEAN_REPORT_VERSION = "lean-research-report-v2"
 REPORT_SCHEMAS = {**LEAN_SCHEMA_IDS, "metrics": LEAN_METRICS_SCHEMA_ID}
+DEFAULT_LEAN_REPORT_MAX_ROWS = 2_000_000
+DEFAULT_LEAN_REPORT_MEMORY_BYTES = 512 * 1024 * 1024
+_MODEL_REPORT_ARTIFACTS = {
+    "research.model-validation-predictions.v2", "research.model-fold-metrics.v2",
+    "research.model-selection.v2", "research.model-locked-holdout.v2", "research.model-fits.v2",
+}
 LABELS = {
     "initial_equity": "期初权益", "final_equity": "期末权益", "total_return": "累计收益率",
     "annualized_return": "年化收益率", "max_drawdown": "最大回撤", "annualized_volatility": "年化波动率",
@@ -30,7 +43,8 @@ _METRIC_COLUMNS = ("metric_ref", "value", "unit", "sample_start", "sample_end", 
 _DAILY_COLUMNS = ("date", "trading_date", "account_id", "asset_class", "cash", "equity", "valuation_at",
                   "margin", "frozen_funds", "available_funds", "settled_through", "equity_semantics")
 _SPOT_COLUMNS = {
-    "orders": ("order_id", "at", "order_type", "time_in_force", "status", "order_quantity", "quantity", "price", "fee"),
+    "orders": ("order_id", "at", "order_type", "time_in_force", "status", "order_quantity", "quantity", "price",
+               "fee", "message"),
     "positions": ("instrument_id", "at", "quantity", "sellable_quantity", "locked_bonus_quantity"),
     "account_events": ("reason",),
     "lifecycle": ("at", "kind", "action_id", "phase", "cash_delta", "share_delta"),
@@ -44,6 +58,129 @@ _FUTURES_COLUMNS = {
                        "cash", "unrealized_pnl", "equity", "margin", "frozen_funds", "available_funds", "settled_through"),
     "lifecycle": ("event_sequence", "at", "trading_date", "kind", "detail"),
 }
+
+_SPOT_TERMINAL_LABELS = {
+    "filled_complete": "完全成交",
+    "budget_remainder_terminated": "金额单尾款不足终止（已有成交）",
+    "partial_expired_or_canceled": "部分成交后到期或撤单",
+    "zero_fill_canceled": "零成交撤单",
+    "rejected_invalid": "零成交拒单",
+    "other_open_or_unknown": "仍挂单或其他终态",
+}
+_BUDGET_REMAINDER = ("剩余含费预算或现金不足", "金额订单终止")
+_SPOT_REASON_RULES = (
+    (("保护价",), "市价保护价拦截"),
+    (("涨停", "跌停"), "涨跌停限制"),
+    (("停牌",), "停牌限制"),
+    (("成交量", "容量"), "分钟成交量受限"),
+    (_BUDGET_REMAINDER, "金额买单尾款不足1手终止"),
+    (("expired",), "当日到期未成撤单"),
+    (("退市",), "退市限制"),
+)
+
+
+def summarize_spot_execution_diagnostics(
+    orders: Sequence[Mapping[str, object]],
+    daily: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    """按原生事件顺序统计现货委托终态、成交原因和账户资金占用。"""
+    grouped = defaultdict(list)
+    for row in orders:
+        if row.get("order_id") is not None:
+            grouped[row["order_id"]].append(row)
+
+    terminal = dict.fromkeys(_SPOT_TERMINAL_LABELS, 0)
+    reasons = Counter()
+    other_example = ""
+    filled_orders = multi_fill_orders = 0
+    for events in grouped.values():
+        statuses = [str(row.get("status") or "").strip().lower() for row in events]
+        fill_count = sum(
+            Decimal(str(row.get("quantity") or 0)) != 0
+            for row, status in zip(events, statuses) if status in {"filled", "partiallyfilled"}
+        )
+        has_fill = fill_count > 0
+        filled_orders += has_fill
+        multi_fill_orders += fill_count > 1
+        final_status = statuses[-1]
+        if final_status == "filled":
+            terminal["filled_complete"] += 1
+            continue
+
+        messages = [str(row.get("message") or "").strip() for row in events]
+        is_canceled = final_status in {"canceled", "cancelled"}
+        if (has_fill and (is_canceled or final_status == "invalid")
+                and any(keyword in messages[-1] for keyword in _BUDGET_REMAINDER)):
+            terminal["budget_remainder_terminated"] += 1
+        elif is_canceled:
+            terminal["partial_expired_or_canceled" if has_fill else "zero_fill_canceled"] += 1
+        elif final_status == "invalid" and not has_fill:
+            terminal["rejected_invalid"] += 1
+        else:
+            terminal["other_open_or_unknown"] += 1
+
+        message_text = "\n".join(filter(None, messages)).lower()
+        reason = next((label for keywords, label in _SPOT_REASON_RULES
+                       if any(keyword in message_text for keyword in keywords)), None)
+        if reason is None:
+            reason = "其他原因" if message_text else "无引擎消息"
+            if message_text and not other_example:
+                other_example = next(message[:40] for message in reversed(messages) if message)
+        reasons[reason] += 1
+
+    non_filled_reasons = []
+    for reason, count in reasons.most_common():
+        record = {"reason": reason, "count": count}
+        if reason == "其他原因":
+            record["example"] = other_example
+        non_filled_reasons.append(record)
+
+    active_days, active_ratio_sum = 0, Decimal(0)
+    for row in daily:
+        equity = Decimal(str(row.get("research_equity", row.get("equity"))))
+        cash = Decimal(str(row.get("research_cash", row.get("cash"))))
+        ratio = (equity - cash) / equity if equity > 0 else Decimal(0)
+        if ratio > Decimal("0.01"):
+            active_days += 1
+            active_ratio_sum += ratio
+    unique_orders = len(grouped)
+    return {
+        "unique_orders": unique_orders,
+        "filled_orders": filled_orders,
+        "fill_rate": filled_orders / unique_orders if unique_orders else 0.0,
+        "multi_fill_orders": multi_fill_orders,
+        "multi_fill_ratio": multi_fill_orders / filled_orders if filled_orders else 0.0,
+        "terminal_breakdown": terminal,
+        "non_filled_reasons": non_filled_reasons,
+        "active_days": active_days,
+        "empty_days": len(daily) - active_days,
+        "active_capital_utilization_mean": float(active_ratio_sum / active_days) if active_days else 0.0,
+    }
+
+
+def build_default_lean_report_request(
+    bundle, *, max_rows: int = DEFAULT_LEAN_REPORT_MAX_ROWS,
+    memory_bytes: int = DEFAULT_LEAN_REPORT_MEMORY_BYTES,
+) -> dict[str, object]:
+    """从正式 Result 元数据确定唯一一组 LEAN 报告表。"""
+    names_by_schema = {schema: name for name, schema in REPORT_SCHEMAS.items()}
+    matched = defaultdict(list)
+    for table in bundle.tables:
+        if table.schema_id in names_by_schema:
+            matched[names_by_schema[table.schema_id]].append(table)
+    if (any(len(matched[name]) != 1 for name in REPORT_SCHEMAS)
+            or any(tables[0].artifact_type != LEAN_ARTIFACT_TYPE for tables in matched.values())
+            or any(table.schema_id == QLIB_MODEL_INVENTORY_SCHEMA_ID
+                   or getattr(table, "artifact_type", None) in _MODEL_REPORT_ARTIFACTS for table in bundle.tables)
+            or len({tables[0].artifact_key for tables in matched.values()}) != 1):
+        raise ValueError("Qlib 模型或非单一 LEAN 结果生成 HTML 报告必须显式提供 --request，"
+                         "指定表与预算，模型还须指定 candidate/fold/window 和 holdout 边界")
+    return validate_lean_report_request({
+        "contract_version": LEAN_REPORT_VERSION,
+        "result_id": bundle.result_id,
+        "tables": {name: matched[name][0].table_id for name in REPORT_SCHEMAS},
+        "budget": {"max_rows": max_rows, "memory_bytes": memory_bytes},
+    })
 
 
 def validate_lean_report_request(value):
@@ -180,7 +317,10 @@ def render_lean_report(context, request, *, result_summary):
     trades.update_layout(title="逐日成交与费用", yaxis_title="成交额（元）",
                          yaxis2={"title": "费用（元）", "overlaying": "y", "side": "right"})
     figures_list = [net, dd, trades]
-    details = _spot_details(rows) if not futures else ""
+    details = ""
+    if not futures:
+        details = _spot_diagnostics_html(summarize_spot_execution_diagnostics(rows["orders"], daily))
+        details += _spot_details(rows)
     if terminal_spot:
         final = daily[-1]
         details += "<h2>终点账户观察</h2><table>" + "".join(
@@ -237,6 +377,37 @@ def _display_value(value):
     return str(value)
 
 
+def _spot_diagnostics_html(summary):
+    counts = summary["terminal_breakdown"]
+    entries = [
+        ("唯一订单数", summary["unique_orders"]),
+        ("有成交订单数", summary["filled_orders"]),
+        ("委托成交率", f'{summary["fill_rate"]:.2%}'),
+        *((label, counts[key]) for key, label in _SPOT_TERMINAL_LABELS.items()),
+        ("分笔成交订单数", summary["multi_fill_orders"]),
+        ("分笔成交占有成交订单比例", f'{summary["multi_fill_ratio"]:.2%}'),
+        ("持仓活跃日数", summary["active_days"]),
+        ("空仓日数", summary["empty_days"]),
+        ("持仓日平均仓位利用率", f'{summary["active_capital_utilization_mean"]:.2%}'),
+    ]
+    body = "".join(f"<tr><th>{html.escape(label)}</th><td>{html.escape(str(value))}</td></tr>"
+                   for label, value in entries)
+    section = "<h2>执行摩擦与委托终态诊断</h2><table><tbody>" + body + "</tbody></table>"
+    if summary["non_filled_reasons"]:
+        section += _spot_table("非完全成交原因分布", summary["non_filled_reasons"], (
+            ("reason", "原因分类"), ("count", "订单数"), ("example", "消息示例"),
+        ))
+        section += "<p>原因按已保存的订单消息归类。引擎仅记录到期消息时，归入到期撤单。</p>"
+    return section
+
+
+def _spot_table(title, records, columns):
+    header = "".join(f"<th>{html.escape(label)}</th>" for _, label in columns)
+    body = "".join("<tr>" + "".join(f"<td>{html.escape(_display_value(row.get(key, '')))}</td>"
+                   for key, _ in columns) + "</tr>" for row in records)
+    return f"<h2>{html.escape(title)}</h2><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
+
+
 def _futures_details(rows, daily):
     """正式事实保持字段原值，表格文字统一转义。"""
     def table(title, records, columns):
@@ -272,14 +443,12 @@ def _spot_details(rows):
     for title, name, columns in (
         ("原生订单事件", "orders", (("order_id", "订单"), ("at", "时间"),
             ("order_type", "类型"), ("time_in_force", "有效期"), ("status", "状态"),
-            ("order_quantity", "申报数量"), ("quantity", "成交数量"), ("price", "成交价格"), ("fee", "费用"))),
+            ("order_quantity", "申报数量"), ("quantity", "成交数量"), ("price", "成交价格"),
+            ("fee", "费用"), ("message", "说明"))),
         ("股份与可卖量", "positions", (("instrument_id", "证券"), ("at", "时间"),
             ("quantity", "持仓数量"), ("sellable_quantity", "可卖数量"), ("locked_bonus_quantity", "锁定送股"))),
         ("公司行动与退市事件", "lifecycle", (("at", "时间"), ("kind", "类型"),
             ("action_id", "权益事件"), ("phase", "阶段"), ("cash_delta", "现金变动"), ("share_delta", "股份变动"))),
     ):
-        header = "".join(f"<th>{html.escape(label)}</th>" for _, label in columns)
-        body = "".join("<tr>" + "".join(f"<td>{html.escape(_display_value(row.get(key, '')))}</td>"
-                         for key, _ in columns) + "</tr>" for row in rows[name])
-        sections.append(f"<h2>{title}</h2><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>")
+        sections.append(_spot_table(title, rows[name], columns))
     return "".join(sections)

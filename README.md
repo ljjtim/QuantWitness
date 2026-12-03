@@ -4,27 +4,27 @@ QuantWitness 是量化研究与回测框架。你提供数据、计算方法和�
 
 当前源码版本为 **1.7.0**。发布状态见 [Releases](https://github.com/ljjtim/QuantWitness/releases)。
 
-第一次使用，从[换手率因子入门](docs/workspace-quickstart.md)开始。教程采用合成数据，不需要行情账号或个人数据库。
+第一次使用，从[换手率因子入门](docs/getting-started.md#workspace-quickstart)开始。教程采用合成数据，不需要行情账号或个人数据库。
 
-[入门教程](docs/workspace-quickstart.md) · [文档导航](docs/index.md) · [接入数据](docs/catalog.md) · [模型研究](docs/walk_forward_model.md) · [交易回测](docs/lean-execution.md) · [AI研究](integrations/rdagent/README.md)
+[入门教程](docs/getting-started.md#workspace-quickstart) · [文档导航](docs/index.md) · [接入数据](docs/catalog-and-inputs.md#catalog) · [模型研究](docs/qlib-modeling.md#walk_forward_model) · [交易回测](docs/lean-spot-and-futures.md#lean-execution) · [AI研究](integrations/rdagent/README.md)
 
 ## 能完成什么
 
 | 目标 | 使用的组件 | 起点 |
 | --- | --- | --- |
 | 检验因子、分组收益和统计指标 | 项目算法与正式结果 | [换手率示例](examples/turnover_factor/README.md) |
-| 训练日频模型并滚动评价 | Qlib与框架的样本边界 | [模型教程](docs/walk_forward_model.md) |
-| 使用已训练模型继续预测 | 显式模型输入 | [模型导入](docs/completed-model-input.md) |
+| 训练日频模型并滚动评价 | Qlib与框架的样本边界 | [模型教程](docs/qlib-modeling.md#walk_forward_model) |
+| 使用已训练模型继续预测 | 显式模型输入 | [模型导入](docs/qlib-modeling.md#completed-model-input) |
 | 回测股票、ETF和期货策略 | 本地LEAN引擎 | [首次回测](examples/lean_quickstart/README.md) |
 | 让AI提出因子或模型候选 | 可选RD-Agent集成 | [安装与配置](integrations/rdagent/docs/installation.md) |
-| 查看、比较和导出结果 | Result结果接口 | [结果文档](docs/evidence.md) |
-| 中断后继续研究 | 事件、检查点和工件保留 | [恢复文档](docs/runtime.md) · [工件生命周期](docs/artifact-lifecycle.md) |
+| 查看、比较和导出结果 | Result结果接口 | [结果文档](docs/results-and-evidence.md#evidence) |
+| 中断后继续研究 | 事件、检查点和工件保留 | [恢复文档](docs/runtime-and-resources.md#runtime) · [工件生命周期](docs/runtime-and-resources.md#artifact-lifecycle) |
 
 特定因子公式、资产池和参数属于研究项目。框架通过项目扩展读取这些声明。
 
-默认串行运行监测节点的内存、临时磁盘、进程数和耗时，进程总容量为 6 槽。多个独立运行可显式共用资源池。见[资源预算](docs/project_resource_budgets.md)。
+默认串行运行监测节点的内存、临时磁盘、进程数和耗时，进程总容量为 6 槽。多个独立运行可显式共用资源池。见[资源预算](docs/runtime-and-resources.md#project_resource_budgets)。
 
-股票送转按登记、除权、实际到账和上市可卖分别处理。实际到账日缺失时，可显式采用应收股份模型：保留空源日期，除权后估值、真实上市日结转，策略账户可读取逐证券应收。数据要求及限制见[公司行动执行合同](docs/lean-execution.md)。
+股票送转按登记、除权、实际到账和上市可卖分别处理。实际到账日缺失时，可显式采用应收股份模型：保留空源日期，除权后估值、真实上市日结转，策略账户可读取逐证券应收。数据要求及限制见[公司行动执行合同](docs/lean-spot-and-futures.md#lean-execution)。
 
 ## 原生LEAN策略
 
@@ -32,11 +32,17 @@ QuantWitness 是量化研究与回测框架。你提供数据、计算方法和�
 
 现货分钟支持Market、Limit、MarketOnOpen，日线使用Market开盘模型；人民币期货支持Market/Limit、DAY/IOC与显式开平。Stop、TrailingStop和所有TIF不属于当前支持承诺。正式 simulation.v4 用业务列式 Parquet 保存八张执行表，金融指标、原生输出及实际依赖随 Result 封存。历史Result保持只读，旧项目函数回调不保留兼容入口。
 
-原生接入的输入、交易和结果合同见[算法声明](docs/strategy-protocol.md)、[执行合同](docs/lean-execution.md)与[原生结果](docs/lean-native-results.md)。
+原生接入的输入、交易和结果合同见[算法声明](docs/lean-spot-and-futures.md#strategy-protocol)、[执行合同](docs/lean-spot-and-futures.md#lean-execution)与[原生结果](docs/lean-spot-and-futures.md#lean-native-results)。
 
-冻结计划按名称复用股票池和交易时段。LEAN 安装的完整文件清单保存在安装目录，计划和 Result 保存审计引用。报告按所需表和列读取 Result，指标表在一次报告中只读取一次。见[准入与执行](docs/admission-execution.md)。
+冻结计划按名称复用股票池和交易时段。LEAN 安装的完整文件清单保存在安装目录，计划和 Result 保存审计引用。报告按所需表和列读取 Result，指标表在一次报告中只读取一次。见[准入与执行](docs/lean-spot-and-futures.md#admission-execution)。
 
-股票分钟研究可通过 `stock_open_state_request_id` 绑定当日开盘的供应商原始复权因子。成交仍用原始行情，权益由公司行动决定。参数、可见时点及适用范围见[执行合同](docs/lean-execution.md#结果与金融计算)。
+现货 HTML 报告以独立板块展示委托终态、未完全成交原因、分笔成交和持仓日资金利用率。见[执行报告](docs/lean-spot-and-futures.md#结果与金融计算)。
+
+单一 LEAN Result 可直接用 `report --result <目录> --output report.html --format html`，默认预算为 200 万行和 512 MiB，可用 `--max-rows`、`--memory-mb` 覆盖。见[命令说明](docs/research-package-and-cli.md#result-报告比较与导出)。
+
+现货策略可用 `NativeMarketLifecycle.MarketProtectionPrice` 按当前可见规则计算市价保护限价。DAY 到期事件可带最后一次有效拦截原因，金额单已成交后余款不足时走正常撤单。见[执行合同](docs/lean-spot-and-futures.md#结果与金融计算)。
+
+股票分钟研究可通过 `stock_open_state_request_id` 绑定当日开盘的供应商原始复权因子。成交仍用原始行情，权益由公司行动决定。参数、可见时点及适用范围见[执行合同](docs/lean-spot-and-futures.md#结果与金融计算)。
 
 ## 获取与安装
 
@@ -73,7 +79,7 @@ python -m research_pipeline capabilities --format json
 python examples/turnover_factor/run.py --output ../quantwitness-work/turnover-first
 ```
 
-输出目录必须尚不存在。成功后，打开输出目录中的 `report.md`。完整步骤见[入门教程](docs/workspace-quickstart.md)。
+输出目录必须尚不存在。成功后，打开输出目录中的 `report.md`。完整步骤见[入门教程](docs/getting-started.md#workspace-quickstart)。
 
 ## 按功能准备环境
 
@@ -103,20 +109,23 @@ python examples/turnover_factor/run.py --output ../quantwitness-work/turnover-fi
 
 `workspace execute` 合并准备、准入、执行和报告。独立 `package lint` 用于定位声明错误。`package init` 只生成草稿，填写完整后才能运行。
 
+`package init --single-file` 可将四段声明写入 `research_package.yaml`。内容等价的单文件和四文件包具有相同 `package_hash`。见[研究包布局](docs/research-package-and-cli.md#处理规则)。
+
 ## 数据和结果规则
 
-- 框架只读访问研究数据库。
+- 框架只读访问研究数据库，`data_factor.duckdb` 默认只读。研究主链不导入 `FactorPublisher`，因子发布必须走独立授权流程。
 - 历史计算只使用当时已知的信息，称为PIT规则。
-- 现货历史价格规则支持前收对称比例，以及明确参考价类型的独立上下比例；发行价仅用于股票IPO阶段。准入与LEAN执行按同一价格边界检查，见[市场规则](docs/minute_market_rules.md#现货价格参考与独立上下比例)。
+- 现货历史价格规则支持前收对称比例，以及明确参考价类型的独立上下比例；发行价仅用于股票IPO阶段。准入与LEAN执行按同一价格边界检查，见[市场规则](docs/minute-rules-and-operators.md#现货价格参考与独立上下比例)。
 - 特征、标签、成分股和财报按可见时间对齐。
-- 只有日期的公告由因果接口按冻结日历交付：公告后的首个交易日09:30可见，支持周末和长假公告，见[项目扩展日期规则](project_extensions/README.md)。
+- `catalog audit-finance` 只读抽查财报累计口径。下游缓存可用 `CompiledCatalog.subset_hash()` 跟踪实际依赖的数据集。见[接入数据](docs/catalog-and-inputs.md#财报口径体检)。
+- 只有日期的公告由因果接口按冻结日历交付：公告后的首个交易日09:30可见，支持周末和长假公告，见[项目扩展日期规则](EXTENSIONS.md)。
 - 最终留出集独立于开发循环，消费记录长期保存。
 - 查询输入默认保存来源引用。`--persist-inputs` 另存输入副本。
 - 恢复前核对输入、实现、配置和检查点。
 - 报告读取Result，不重新训练或回测。
 - 清理时保留Result、模型和它们引用的输入。
 
-项目算法通过[扩展包](EXTENSIONS.md)接入。自定义指标见[指标示例](examples/custom_metric/README.md)。内存、进程和临时空间限制见[资源预算](docs/project_resource_budgets.md)。
+项目算法通过[扩展包](EXTENSIONS.md)接入。自定义指标见[指标示例](examples/custom_metric/README.md)。内存、进程和临时空间限制见[资源预算](docs/runtime-and-resources.md#project_resource_budgets)。
 
 ## 当前支持范围
 
@@ -128,7 +137,7 @@ python examples/turnover_factor/run.py --output ../quantwitness-work/turnover-fi
 
 合成示例用于学习和检验计算流程。合成收益不代表投资表现。`local_only` 表示已记录的本地适用范围。
 
-从源码仓库运行发行和架构门禁，操作见[发布文档](docs/release.md)。
+从源码仓库运行发行和架构门禁，操作见[发布文档](docs/architecture-and-release.md#release)。
 
 <details>
 <summary>机器清单中的能力状态</summary>
@@ -155,10 +164,10 @@ python examples/turnover_factor/run.py --output ../quantwitness-work/turnover-fi
 ## 深入使用
 
 - [创建自己的研究](docs/getting-started.md)
-- [命令行参考](docs/cli.md)
-- [模块职责](docs/architecture.md)
-- [框架约定](docs/framework-contracts.md)
-- [安装与发布](docs/release.md)
+- [命令行参考](docs/research-package-and-cli.md#cli)
+- [模块职责](docs/architecture-and-release.md#architecture)
+- [框架约定](docs/results-and-evidence.md#framework-contracts)
+- [安装与发布](docs/architecture-and-release.md#release)
 - [贡献方式](CONTRIBUTING.md)
 - [变更记录](CHANGELOG.md)
 - [许可证](LICENSE)与[第三方许可](THIRD_PARTY_NOTICES.md)

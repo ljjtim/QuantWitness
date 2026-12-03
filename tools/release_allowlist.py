@@ -1,4 +1,4 @@
-"""正式发布核心文件、独立测试文件和构建输入的唯一清单。"""
+"""正式发布核心文件、独立测试文件和构建输入的规则化清单。"""
 
 from __future__ import annotations
 
@@ -11,39 +11,15 @@ from typing import Iterable
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
 CORE_ROOT_FILES = (
     "CHANGELOG.md",
-    "LICENSE", "MANIFEST.in", "NOTICE", "README.md", "pyproject.toml",
-)
-BUILD_SUPPORT_FILES = (
-    "release/dependency-distributions.json",
-    "scripts/verify_clean_wheel.ps1",
-    "tools/build_release_artifacts.py",
-    "tools/build_release_envelope.py",
-    "tools/release_envelope.py",
-    "tools/build_release_manifest.py",
-    "tools/clean_wheel_receipt.py",
-    "tools/release_allowlist.py",
-    "tools/release_metadata.py",
-    "tools/release_evidence_binding.py",
-    "tools/wheel_source_inventory.py",
-    "tools/run_release_gate_tests.py",
-    "tools/run_release_workflows.py",
-    "tools/build_gate_c_evidence.py",
-    "release/gate-test-protocol.json",
-    "release/gate-a-protocol.json",
-)
-UNIT_CORE_TEST_FILES = (
-    "tests/test_turnover_factor_example.py",
-    "tests/test_custom_metric_example.py",
-    "tests/test_atomic_directory.py",
-    "tests/test_minute_public_inventory.py",
-    "tests/test_project_operator_bundle.py",
-    "tests/test_research_causal_time_contracts.py",
-    "tests/test_runtime_checkpoint.py",
-    "integrations/rdagent/tests/test_package_campaign_execution.py",
-    "integrations/rdagent/tests/test_package_execution_isolation.py",
-    "integrations/rdagent/tests/test_failure_classification.py",
+    "LICENSE",
+    "MANIFEST.in",
+    "NOTICE",
+    "README.md",
+    "pyproject.toml",
 )
 PUBLIC_ROOT_FILES = (
     ".gitattributes",
@@ -61,120 +37,35 @@ PUBLIC_ROOT_FILES = (
     "THIRD_PARTY_NOTICES.md",
     "pyproject.toml",
 )
-PUBLIC_DOC_FILES = (
-    "docs/direct-inputs.md",
-    "docs/lean-execution.md",
-    "docs/lean-native-results.md",
-    "docs/admission-execution.md",
-    "docs/lean-futures.md",
-    "docs/lean-futures-results.md",
-    "docs/strategy-protocol.md",
-    "docs/minute-project-scope.md",
-    "docs/architecture/.gitignore",
-    "docs/architecture/render-previews.mjs",
-    "licenses/ARCHIFY-MIT.txt",
-    "docs/architecture/overview.html",
-    "docs/architecture/sources/overview.json",
-    'docs/architecture/index.html',
-    'docs/architecture/overview.svg',
-    'docs/architecture/research-pipeline-architecture.svg',
-    'docs/architecture/dataflow-research-lineage.svg',
-    'docs/architecture/workflow-research-task.svg',
-    'docs/architecture/sequence-research-run.svg',
-    'docs/architecture/lifecycle-research-run.svg',
-    'licenses/QLIB-MIT.txt',
-    'licenses/RD-AGENT-MIT.txt',
-
-    "docs/framework-contracts.md",
-    "docs/ai_workflow.md",
-    "docs/architecture.md",
-    "docs/minute_simulation.md",
-    "docs/minute_reference_scope.md",
-    "docs/minute_operators.md",
-    "docs/minute_market_rules.md",
-    "docs/equity_minute_raw_volume_pit.md",
-    "docs/architecture/README.md",
-    "docs/architecture/research-pipeline-architecture.html",
-    "docs/architecture/dataflow-research-lineage.html",
-    "docs/architecture/workflow-research-task.html",
-    "docs/architecture/sequence-research-run.html",
-    "docs/architecture/lifecycle-research-run.html",
-    "docs/architecture/source-evidence.json",
-    "docs/architecture/render.mjs",
-    "docs/architecture/sources/architecture.json",
-    "docs/architecture/sources/dataflow.json",
-    "docs/architecture/sources/workflow.json",
-    "docs/architecture/sources/sequence.json",
-    "docs/architecture/sources/lifecycle.json",
-    "docs/architecture/sources/detailed/architecture.json",
-    "docs/architecture/sources/detailed/dataflow.json",
-    "docs/architecture/sources/detailed/workflow.json",
-    "docs/architecture/sources/detailed/sequence.json",
-    "docs/architecture/sources/detailed/lifecycle.json",
-    "docs/financial_simulation.md",
-    "docs/spot_account.md",
-    "docs/catalog.md",
-    "docs/cli.md",
-    "docs/data_plane.md",
-    "docs/snapshot-layout.md",
-    "docs/artifact-lifecycle.md",
-    "docs/evidence.md",
-    "docs/getting-started.md",
-    "docs/workspace-quickstart.md",
-    "docs/index.md",
-    "docs/minute_rule_provenance.md",
-    "docs/operations.md",
-    "docs/release.md",
-    "docs/external-acceptance.md",
-    "docs/research_package.md",
-    "docs/runtime.md",
-    "docs/workspace-continuation.md",
-    "docs/research-execution-improvements.md",
-    "docs/holdout-series.md",
-    "docs/robust_research.md",
-    "docs/runtime-progress.md",
-    "docs/implementation-identity-scope.md",
-    "docs/minute-resource-budget.md",
-    "docs/resource-history.md",
-    "docs/walk_forward_model.md",
-    "docs/completed-model-input.md",
-    "docs/qlib-model-results.md",
-    "docs/qlib-report.md",
-    "docs/qlib-expressions.md",
-    "docs/project_resource_budgets.md",
-    "project_extensions/README.md",
-    "examples/README.md",
-    "docs/qlib-factor-baselines.md",
-    "docs/qlib-portfolio-risk.md",
+BUILD_SUPPORT_FILES = (
+    "release/dependency-distributions.json",
+    "release/gate-a-protocol.json",
+    "release/gate-test-protocol.json",
+    "scripts/verify_clean_wheel.ps1",
+    "tools/build_gate_c_evidence.py",
+    "tools/build_release_artifacts.py",
+    "tools/build_release_envelope.py",
+    "tools/build_release_manifest.py",
+    "tools/clean_wheel_receipt.py",
+    "tools/release_allowlist.py",
+    "tools/release_envelope.py",
+    "tools/release_evidence_binding.py",
+    "tools/release_metadata.py",
+    "tools/run_release_gate_tests.py",
+    "tools/run_release_workflows.py",
+    "tools/wheel_source_inventory.py",
 )
-CORE_DOC_FILES = (
-    "tests/README.md",
-    "examples/custom_metric/README.md",
-    "integrations/lean/README.md",
-    "integrations/lean/engine/README.md",
-    "examples/qlib_portfolio/README.md",
-    "integrations/rdagent/README.md",
-    "integrations/rdagent/docs/formula-reproduction.md",
-    "integrations/rdagent/docs/factor-research.md",
-    "integrations/rdagent/examples/factor_research/README.md",
-    "integrations/rdagent/docs/installation.md",
-    "integrations/rdagent/docs/research-campaign.md",
-    "integrations/rdagent/examples/package_campaign/README.md",
-    "integrations/rdagent/examples/prediction_campaign/README.md",
-    "integrations/rdagent/examples/volume_concentration/README.md",
-
-    "ARCHITECTURE.md",
-    "CONTRIBUTING.md",
-    "EXTENSIONS.md",
-    "SECURITY.md",
-    "THIRD_PARTY_NOTICES.md",
-    *PUBLIC_DOC_FILES,
-    "integrations/rdagent/docs/coding-knowledge.md",
-    "integrations/rdagent/docs/model-research.md",
-    "integrations/rdagent/examples/model_research/README.md",
-    "examples/qlib_risk/README.md",
-    "project_extensions/qlib_portfolio_risk/README.md",
-    "integrations/rdagent/docs/joint-research.md",
+UNIT_CORE_TEST_FILES = (
+    "tests/test_turnover_factor_example.py",
+    "tests/test_custom_metric_example.py",
+    "tests/test_atomic_directory.py",
+    "tests/test_minute_public_inventory.py",
+    "tests/test_project_operator_bundle.py",
+    "tests/test_research_causal_time_contracts.py",
+    "tests/test_runtime_checkpoint.py",
+    "integrations/rdagent/tests/test_package_campaign_execution.py",
+    "integrations/rdagent/tests/test_package_execution_isolation.py",
+    "integrations/rdagent/tests/test_failure_classification.py",
 )
 PUBLIC_EXAMPLE_PROJECTS = (
     "turnover_factor",
@@ -186,344 +77,23 @@ PUBLIC_EXAMPLE_PROJECTS = (
     "event_study",
     "futures_term_structure",
 )
-PUBLIC_EXAMPLE_ROOT_FILES = (
-    "examples/__init__.py",
-    "examples/build_bundles.py",
-    "examples/prepare_synthetic_environment.py",
-    "examples/qlib_portfolio/README.md",
-    "examples/qlib_portfolio/inputs.py",
-    "examples/qlib_portfolio/input_config.py",
-    "examples/qlib_portfolio/lean_inputs.py",
-    "examples/qlib_portfolio/lean_config.py",
-    "examples/qlib_portfolio/lean_scope.py",
-    "examples/qlib_portfolio/test_lean_strategy.py",
-    "examples/qlib_portfolio/lean_algorithm/algorithm.py",
-    "examples/qlib_portfolio/synthetic.py",
-    "examples/qlib_portfolio/prepare.py",
-    "examples/qlib_portfolio/portfolio_plan.py",
-    "examples/qlib_portfolio/extension/portfolio.py",
-    "examples/qlib_portfolio/run.py",
-    "examples/qlib_portfolio/horizons.py",
-    "examples/qlib_portfolio/extension/operator.py",
-    "examples/qlib_portfolio/extension/expressions.py",
-    "examples/qlib_portfolio/extension/factor_baselines.py",
-    "examples/qlib_portfolio/extension/factor_baseline_oracle.py",
-    "examples/qlib_risk/prepare.py",
-    "examples/qlib_risk/README.md",
-    "examples/qlib_risk/run.py",
-    "project_extensions/qlib_portfolio_risk/extension.py",
-    "project_extensions/qlib_portfolio_risk/optimizer.py",
-    "project_extensions/qlib_portfolio_risk/oracle.py",
-    "project_extensions/qlib_portfolio_risk/README.md",
-)
+PUBLIC_GOVERNANCE_FILES = (".github/CODEOWNERS",)
 _PUBLIC_EXAMPLE_SUFFIXES = frozenset({".md", ".py", ".yaml"})
-PUBLIC_GITHUB_FILES = (
-    ".github/workflows/architecture-pages.yml",
-    ".github/CODEOWNERS.template",
-    ".github/workflows/ci.yml",
-    ".github/ISSUE_TEMPLATE/bug_report.yml",
-    ".github/ISSUE_TEMPLATE/feature_request.yml",
-    ".github/pull_request_template.md",
-    ".github/workflows/publish.yml",
-)
-PUBLIC_GOVERNANCE_FILES = (
-    ".github/CODEOWNERS",
-)
-PUBLIC_TEST_FILES = (
-    "tests/fixtures/README.md",
-    "tests/fixtures/minute_catalog.json",
-    "tests/fixtures/minute_stock_session/README.md",
-    "tests/fixtures/minute_stock_session/package.yaml",
-    "tests/fixtures/minute_stock_session/localization.yaml",
-    "tests/fixtures/minute_stock_session/sources/sources.yaml",
-    "tests/fixtures/minute_stock_session/spec/research.yaml",
-    "tests/fixtures/minute_futures_night_session/README.md",
-    "tests/fixtures/minute_futures_night_session/package.yaml",
-    "tests/fixtures/minute_futures_night_session/localization.yaml",
-    "tests/fixtures/minute_futures_night_session/sources/sources.yaml",
-    "tests/fixtures/minute_futures_night_session/spec/research.yaml",
-
-    "tests/README.md",
-    "tests/minute_rule_fixture.py",
-    "tests/observation_package_support.py",
-    "tests/fixtures/daily_observation/README.md",
-    "tests/fixtures/daily_observation/package.yaml",
-    "tests/fixtures/daily_observation/localization.yaml",
-    "tests/fixtures/daily_observation/sources/sources.yaml",
-    "tests/fixtures/daily_observation/spec/research.yaml",
-    "integrations/rdagent/tests/syntax_bridge_support.py",
-    "tests/test_lean_acceptance_entry.py",
-    "tests/minute_observation_fixture.py",
-    "tests/test_minute_statistics_profile.py",
-    "tests/test_minute_project_scope.py",
-    "tests/test_minute_resampling.py",
-    "tests/test_minute_runtime_adapters.py",
-    "tests/test_strategy_signal_semantics.py",
-    "tests/test_project_causal_admission.py",
-    "tests/test_runtime_operator_dag.py",
-    "tests/test_runtime_remediation_boundaries.py",
-    "tests/test_corporate_actions.py",
-    "tests/test_share_arrival_policy.py",
-    "tests/test_lean_metrics.py",
-    "tests/test_lean_futures_results.py",
-    "tests/test_cross_run_reuse_variants.py",
-    "tests/test_lean_report.py",
-    "tests/test_minute_adjustment_multi.py",
-    *UNIT_CORE_TEST_FILES,
-    "tests/test_qlib_portfolio_example.py",
-    "tests/test_lean_runtime_identity.py",
-    "tests/test_lean_execution_schema.py",
-    "tests/test_lean_native_data.py",
-    "tests/test_lean_native_declaration.py",
-    "tests/test_lean_native_inputs.py",
-    "tests/test_lean_native_support.py",
-    "tests/test_lean_source_sync.py",
-
-    "tests/test_generic_run_admission.py",
-    "tests/test_data_plane_provider_contract.py",
-    "tests/test_qlib_own_input.py",
-    "tests/test_qlib_development.py",
-    "tests/test_qlib_expressions.py",
-    "tests/test_training_recorder.py",
-    "tests/test_walk_forward_model_mainline.py",
-    "tests/test_model_sequence_validity.py",
-    "tests/test_qlib_sequence_example.py",
-    "tests/test_qlib_rolling_horizons.py",
-    "tests/test_research_locked_holdout.py",
-    "tests/test_qlib_horizon_example.py",
-    "tests/test_qlib_horizon_group.py",
-    "tests/test_holdout_series_example.py",
-    "tests/test_qlib_sequence_admission.py",
-    "tests/test_qlib_generated_model.py",
-    "tests/test_qlib_alpha_baselines.py",
-    "tests/test_qlib_alpha_formal.py",
-    "tests/test_qlib_portfolio_risk.py",
-    "tests/test_qlib_portfolio_risk_bundle.py",
-    "tests/test_qlib_portfolio_risk_targets.py",
-    "tests/test_qlib_model_integration.py",
-    "tests/test_qlib_sequence_windows.py",
-    "tests/test_qlib_gru_contract.py",
-    "tests/test_qlib_gru_integration.py",
-    "tests/test_qlib_lstm_contract.py",
-    "tests/test_qlib_lstm_integration.py",
-    "tests/test_qlib_transformer_contract.py",
-    "tests/test_qlib_transformer_integration.py",
-    "tests/test_qlib_sequence_runtime.py",
-    "tests/test_qlib_report.py",
-    "tests/mainline_boundary_helpers.py",
-    "tests/test_current_documentation.py",
-    "tests/test_mainline_architecture_boundary.py",
-    "tests/test_framework_intrusion_gate.py",
-    "tests/test_public_examples.py",
-    "tests/test_public_operator_governance.py",
-    "tests/test_public_release_gates.py",
-    "tests/test_version_release_plan.py",
-    "tests/test_public_source_inventory.py",
-    "tests/test_release_metadata_ssot.py",
-    "tests/test_workspace.py",
-    "tests/test_workspace_flow.py",
-    "tests/test_package_diagnostics.py",
-    "tests/test_cli_summary.py",
-    "tests/test_process_budget_advice.py",
-    "tests/test_cli_failure_details.py",
-    "tests/test_dependency_distribution_identity.py",
-    "tests/test_dependency_identity_recovery.py",
-    "tests/test_release_envelope.py",
-    "tests/test_release_gate_runner.py",
-    "tests/test_capability_release_evidence.py",
-    "tests/test_release_workflows.py",
-    "tests/test_gate_c_evidence.py",
-    "tests/test_generic_lifecycle.py",
-    "tests/test_result_bundle.py",
-    "tests/archived_observation_support.py",
-)
-LEAN_INSTALL_FILES = (
-    "integrations/lean/README.md",
-    "integrations/lean/accept.py",
-    "integrations/lean/install.ps1",
-    "integrations/lean/install_dependencies.py",
-    "integrations/lean/prepare.py",
-    "integrations/lean/patch_native_lifecycle.py",
-    "integrations/lean/prepare_metadata.py",
-    "integrations/lean/refresh-package.ps1",
-    "integrations/lean/requirements.txt",
-    "integrations/lean/run.ps1",
-    "integrations/lean/sync_installation.py",
-    "integrations/lean/engine/Directory.Build.props",
-    "integrations/lean/engine/LeanStrategyHost.cs",
-    "integrations/lean/engine/NativeMarketLifecycle.cs",
-    "integrations/lean/engine/NativeResultRecorder.cs",
-    "integrations/lean/engine/NativeSpotResult.cs",
-
-    "integrations/lean/engine/LeanFutureHost.cs",
-    "integrations/lean/engine/LeanFutureLifecycle.cs",
-    "integrations/lean/engine/china-rules/ChinaFutureHolding.cs",
-    "integrations/lean/engine/china-rules/ChinaFutureModels.cs",
-    "integrations/lean/engine/china-rules/ChinaFutureExecution.cs",
-    "integrations/lean/engine/QuantWitnessLeanHost.csproj",
-    "integrations/lean/engine/README.md",
-    "integrations/lean/engine/build.ps1",
-    "integrations/lean/engine/build_pythonnet.py",
-    "integrations/lean/engine/install_metadata.py",
-    "integrations/lean/engine/test_visible_market.py",
-    "integrations/lean/engine/test_metadata_calendar.py",
-    "integrations/lean/engine/test_entry_module.py",
-    "integrations/lean/engine/tests/native_fixture.py",
-    "integrations/lean/engine/tests/fixture_financial_scope.py",
-    "integrations/lean/engine/tests/fixture_native_sources.py",
-    "integrations/lean/engine/tests/fixture_universe_algorithm.py",
-    "integrations/lean/engine/tests/fixture_spot_algorithm.py",
-    "integrations/lean/engine/tests/fixture_future_algorithm.py",
-    "integrations/lean/engine/tests/test_direct_launcher.py",
-    "integrations/lean/engine/tests/test_futures_launcher.py",
-    "integrations/lean/engine/china-rules/ChinaAStockModels.cs",
-    "integrations/lean/engine/china-rules/ChinaExecution.cs",
-    "integrations/lean/engine/china-rules/ChinaOrderProperties.cs",
-    "integrations/lean/engine/china-rules/ChinaRuleBook.cs",
-    "integrations/lean/engine/china-rules/ChinaRules.csproj",
-    "integrations/lean/engine/china-rules/DirectSessionData.cs",
-    "integrations/lean/engine/corporate-actions/CorporateActionEvent.cs",
-    "integrations/lean/engine/corporate-actions/CorporateActionProcessor.cs",
-    "integrations/lean/engine/corporate-actions/CorporateActions.csproj",
-    "integrations/lean/engine/parquet-direct/MonthlyParquetStore.cs",
-    "integrations/lean/engine/parquet-direct/ManifestCache.cs",
-    "integrations/lean/engine/parquet-direct/FrozenFinancialDayStore.cs",
-    "integrations/lean/engine/parquet-direct/FrozenSpotRuleStore.cs",
-    "integrations/lean/engine/parquet-direct/ParquetDataFeed.cs",
-    "integrations/lean/engine/parquet-direct/ParquetInput.csproj",
-    "integrations/lean/engine/parquet-direct/README.md",
-    "integrations/lean/engine/parquet-direct/NativeData.cs",
-    "integrations/lean/engine/parquet-direct/NativeDirectReader.cs",
-    "integrations/lean/engine/parquet-direct/FrozenMinuteParquetStore.cs",
-    "integrations/lean/engine/parquet-direct/NativeHistoryProvider.cs",
-    "integrations/lean/engine/parquet-direct/tests/NativeSymbolContracts.csproj",
-    "integrations/lean/engine/parquet-direct/tests/FrozenMinuteContracts.cs",
-    "integrations/lean/engine/parquet-direct/tests/Program.cs",
-    "integrations/lean/engine/parquet-direct/tests/README.md",
-)
-PUBLIC_INTEGRATION_FILES = (
-    "integrations/rdagent/tests/factor_space_fixture.py",
-    "integrations/rdagent/tests/test_factor_space.py",
-    *LEAN_INSTALL_FILES,
-    "integrations/rdagent/README.md",
-    "integrations/rdagent/LICENSE",
-    "integrations/rdagent/NOTICE",
-    "integrations/rdagent/MANIFEST.in",
-    "integrations/rdagent/docs/installation.md",
-    "integrations/rdagent/docs/research-campaign.md",
-    "integrations/rdagent/docs/formula-reproduction.md",
-    "integrations/rdagent/docs/factor-research.md",
-    "integrations/rdagent/examples/factor_research/README.md",
-    "integrations/rdagent/pyproject.toml",
-    "integrations/rdagent/requirements-linux.txt",
-    "integrations/rdagent/src/quantwitness_rdagent/__init__.py",
-    "integrations/rdagent/src/quantwitness_rdagent/__main__.py",
-    "integrations/rdagent/src/quantwitness_rdagent/contracts.py",
-    "integrations/rdagent/src/quantwitness_rdagent/scenario.py",
-    "integrations/rdagent/src/quantwitness_rdagent/loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/coder.py",
-    "integrations/rdagent/src/quantwitness_rdagent/coding_knowledge.py",
-    "integrations/rdagent/src/quantwitness_rdagent/execution.py",
-    "integrations/rdagent/src/quantwitness_rdagent/feedback.py",
-    "integrations/rdagent/src/quantwitness_rdagent/worker.py",
-    "integrations/rdagent/src/quantwitness_rdagent/generation.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_client.py",
-    "integrations/rdagent/src/quantwitness_rdagent/source_materials.py",
-    "integrations/rdagent/src/quantwitness_rdagent/formula_spec.py",
-    "integrations/rdagent/src/quantwitness_rdagent/request_builder.py",
-    "integrations/rdagent/src/quantwitness_rdagent/campaign.py",
-    "integrations/rdagent/src/quantwitness_rdagent/campaign_data.py",
-    "integrations/rdagent/src/quantwitness_rdagent/campaign_loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/research_loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/session_inspection.py",
-    "integrations/rdagent/src/quantwitness_rdagent/package_campaign.py",
-    "integrations/rdagent/src/quantwitness_rdagent/package_execution.py",
-    "integrations/rdagent/src/quantwitness_rdagent/factor_research.py",
-    "integrations/rdagent/src/quantwitness_rdagent/research_knowledge.py",
-    "integrations/rdagent/src/quantwitness_rdagent/direction_selection.py",
-    "integrations/rdagent/src/quantwitness_rdagent/factor_loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/native_research.py",
-    "integrations/rdagent/src/quantwitness_rdagent/native_backend.py",
-    "integrations/rdagent/examples/factor_research/prepare.py",
-    "integrations/rdagent/tests/test_factor_research.py",
-    "integrations/rdagent/tests/test_research_knowledge.py",
-    "integrations/rdagent/tests/test_direction_selection.py",
-    "integrations/rdagent/tests/test_factor_research_loop.py",
-    "integrations/rdagent/tests/test_price_factor_loop.py",
-    "integrations/rdagent/tests/test_coding_knowledge.py",
-    "integrations/rdagent/tests/test_factor_research_example.py",
-    "integrations/rdagent/tests/test_native_research.py",
-    "integrations/rdagent/examples/package_campaign/README.md",
-    "integrations/rdagent/examples/package_campaign/prepare.py",
-    "integrations/rdagent/examples/package_campaign/prepare_qlib.py",
-    "integrations/rdagent/tests/test_package_campaign.py",
-    "integrations/rdagent/tests/test_package_campaign_execution.py",
-    "integrations/rdagent/tests/test_package_execution_isolation.py",
-    "integrations/rdagent/tests/test_failure_classification.py",
-    "integrations/rdagent/tests/test_package_campaign_loop.py",
-    "integrations/rdagent/examples/prediction_campaign/prepare.py",
-    "integrations/rdagent/examples/prediction_campaign/README.md",
-    "integrations/rdagent/tests/test_campaign_data.py",
-    "integrations/rdagent/tests/test_campaign.py",
-    "integrations/rdagent/tests/test_campaign_loop.py",
-    "integrations/rdagent/examples/volume_concentration/README.md",
-    "integrations/rdagent/examples/volume_concentration/prepare.py",
-    "integrations/rdagent/examples/volume_concentration/check_recovery.py",
-    "integrations/rdagent/examples/volume_concentration/operator.yaml",
-    "integrations/rdagent/examples/volume_concentration/candidate/adapter.py",
-    "integrations/rdagent/examples/volume_concentration/candidate/compute.py",
-    "integrations/rdagent/tests/test_volume_concentration_example.py",
-    "integrations/rdagent/tests/test_request_builder.py",
-    "integrations/rdagent/tests/test_formula_spec.py",
-    "integrations/rdagent/tests/test_source_materials.py",
-    "integrations/rdagent/tests/test_live_generation.py",
-    "integrations/rdagent/tests/test_request_and_recovery.py",
-    "integrations/rdagent/docs/coding-knowledge.md",
-    "integrations/rdagent/docs/model-research.md",
-    "integrations/rdagent/examples/model_research/README.md",
-    "integrations/rdagent/examples/model_research/prepare.py",
-    "integrations/rdagent/src/quantwitness_rdagent/coding_transfer.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_knowledge.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_research_evidence.py",
-    "integrations/rdagent/src/quantwitness_rdagent/native_model_research.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_research.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/model_execution.py",
-    "integrations/rdagent/tests/test_model_coding_knowledge.py",
-    "integrations/rdagent/tests/test_model_research.py",
-    "integrations/rdagent/tests/test_native_model_research.py",
-    "integrations/rdagent/docs/joint-research.md",
-    "integrations/rdagent/examples/joint_research/prepare.py",
-    "integrations/rdagent/src/quantwitness_rdagent/joint_feedback.py",
-    "integrations/rdagent/src/quantwitness_rdagent/joint_loop.py",
-    "integrations/rdagent/src/quantwitness_rdagent/joint_research.py",
-    "integrations/rdagent/tests/test_joint_research.py",
-)
-PUBLIC_TOOL_FILES = (
-    *BUILD_SUPPORT_FILES,
-    "tools/ai_gate.py",
-    "tools/capability_containment.py",
-    "tools/capability_containment_gate.py",
-    "tools/capability_policy.py",
-    "tools/capability_release_evidence.py",
-    "tools/documentation.py",
-    "tools/framework_boundary.py",
-    "tools/gate_ia_protocol.json",
-    "tools/operator_promotion.py",
-    "tools/public_source_inventory.py",
-    "tools/verify_rdagent_install.py",
-    "tools/verify_ml_install.py",
-    "tools/plan_version_release.py",
-)
-_FORBIDDEN_PARTS = {
+_PUBLIC_CODE_AND_DOC_SUFFIXES = frozenset({
+    ".cs", ".csproj", ".gitignore", ".html", ".json", ".md", ".mjs",
+    ".props", ".ps1", ".py", ".svg", ".toml", ".txt", ".yaml", ".yml", ".in",
+})
+_FORBIDDEN_PARTS = frozenset({
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
     "__pycache__",
+    "bin",
     "build",
     "dist",
+    "obj",
     "release-candidate",
-}
+})
 _FORBIDDEN_SUFFIXES = (
     ".db",
     ".duckdb",
@@ -536,6 +106,7 @@ _FORBIDDEN_SUFFIXES = (
     ".sqlite",
     ".sqlite3",
 )
+_FORBIDDEN_FILENAMES = frozenset({"cookies.json"})
 _FORBIDDEN_RESEARCH_PACKAGE_PARTS = frozenset({
     "project_extensions",
     "research_packages",
@@ -581,17 +152,147 @@ def _require_project(project: Path) -> Path:
     return root
 
 
-def _validate_relative(path: str) -> str:
-    relative = PurePosixPath(path)
+def _is_forbidden_path(relative: PurePosixPath) -> bool:
     lowered = relative.as_posix().lower()
-    if (
+    return (
         relative.is_absolute()
         or ".." in relative.parts
         or any(part.lower() in _FORBIDDEN_PARTS for part in relative.parts)
+        or relative.name.lower() in _FORBIDDEN_FILENAMES
         or lowered.endswith(_FORBIDDEN_SUFFIXES)
-    ):
+    )
+
+
+def _validate_relative(path: str) -> str:
+    relative = PurePosixPath(path)
+    if _is_forbidden_path(relative):
         raise ValueError(f"发布清单包含禁止路径: {path}")
     return relative.as_posix()
+
+
+def _scan_dir(
+    root: Path,
+    relative_dir: str,
+    *,
+    suffixes: frozenset[str] | None = None,
+    names: frozenset[str] | None = None,
+    exclude_prefixes: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    base = root / relative_dir
+    if not base.is_dir():
+        return ()
+    collected: list[str] = []
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root)
+        posix = rel.as_posix()
+        if _is_forbidden_path(PurePosixPath(posix)):
+            continue
+        if exclude_prefixes and any(posix.startswith(prefix) for prefix in exclude_prefixes):
+            continue
+        if names is not None and path.name in names:
+            collected.append(posix)
+            continue
+        if suffixes is None or path.suffix.lower() in suffixes or path.name == ".gitignore":
+            collected.append(posix)
+    return tuple(collected)
+
+
+def _lean_install_files(root: Path) -> tuple[str, ...]:
+    return tuple(sorted(
+        set(_scan_dir(
+            root,
+            "integrations/lean",
+            suffixes=frozenset({".cs", ".csproj", ".md", ".props", ".ps1", ".py", ".txt"}),
+            exclude_prefixes=(
+                "integrations/lean/README.md",
+                "integrations/lean/engine/README.md",
+                "integrations/lean/engine/parquet-direct/tests/FrozenSpotRuleContracts.cs",
+                "integrations/lean/engine/tests/EngineContracts.csproj",
+                "integrations/lean/engine/tests/FuturesContracts.csproj",
+                "integrations/lean/engine/tests/FuturesContracts.cs",
+                "integrations/lean/engine/tests/Program.cs",
+                "integrations/lean/engine/tests/FuturesProgram.cs",
+            ),
+        ))
+    ))
+
+
+def _public_doc_files(root: Path) -> tuple[str, ...]:
+    docs = _scan_dir(root, "docs", suffixes=frozenset({".md", ".html", ".svg", ".json", ".mjs"}))
+    licenses = _scan_dir(root, "licenses", suffixes=frozenset({".txt"}))
+    extra = tuple(
+        rel for rel in ("examples/README.md",) if (root / rel).is_file()
+    )
+    return tuple(sorted({*docs, *licenses, *extra}))
+
+
+def _core_doc_files(root: Path) -> tuple[str, ...]:
+    root_docs = tuple(
+        name for name in ("ARCHITECTURE.md", "CONTRIBUTING.md", "EXTENSIONS.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md")
+        if (root / name).is_file()
+    )
+    sub_readmes = tuple(
+        rel for rel in (
+            "tests/README.md",
+            "examples/custom_metric/README.md",
+            "examples/qlib_portfolio/README.md",
+            "examples/qlib_risk/README.md",
+            "examples/qlib_risk/extension/README.md",
+            "integrations/lean/README.md",
+            "integrations/lean/engine/README.md",
+            "integrations/rdagent/README.md",
+        )
+        if (root / rel).is_file()
+    )
+    rdagent_docs = _scan_dir(root, "integrations/rdagent/docs", suffixes=frozenset({".md"}))
+    rdagent_example_readmes = tuple(
+        path for path in _scan_dir(root, "integrations/rdagent/examples", suffixes=frozenset({".md"}))
+        if path.endswith("/README.md")
+    )
+    return tuple(sorted({*root_docs, *_public_doc_files(root), *sub_readmes, *rdagent_docs, *rdagent_example_readmes}))
+
+
+def _public_integration_files(root: Path) -> tuple[str, ...]:
+    lean = _scan_dir(root, "integrations/lean", suffixes=_PUBLIC_CODE_AND_DOC_SUFFIXES)
+    rdagent = _scan_dir(
+        root,
+        "integrations/rdagent",
+        suffixes=_PUBLIC_CODE_AND_DOC_SUFFIXES,
+        names=frozenset({"LICENSE", "NOTICE"}),
+    )
+    return tuple(sorted({*lean, *rdagent}))
+
+
+def _public_example_files(root: Path) -> tuple[str, ...]:
+    return _scan_dir(root, "examples", suffixes=_PUBLIC_EXAMPLE_SUFFIXES)
+
+
+def _public_test_files(root: Path) -> tuple[str, ...]:
+    return _scan_dir(root, "tests", suffixes=frozenset({".json", ".md", ".py", ".yaml", ".yml"}))
+
+
+def _public_tool_files(root: Path) -> tuple[str, ...]:
+    return _scan_dir(root, "tools", suffixes=frozenset({".json", ".md", ".py"}))
+
+
+def _public_github_files(root: Path) -> tuple[str, ...]:
+    return tuple(
+        path
+        for path in _scan_dir(
+            root,
+            ".github",
+            suffixes=frozenset({".md", ".template", ".yml", ".yaml"}),
+        )
+        if path != ".github/CODEOWNERS"
+    )
+
+
+LEAN_INSTALL_FILES = _lean_install_files(_PROJECT_ROOT)
+PUBLIC_DOC_FILES = _public_doc_files(_PROJECT_ROOT)
+CORE_DOC_FILES = _core_doc_files(_PROJECT_ROOT)
+PUBLIC_INTEGRATION_FILES = _public_integration_files(_PROJECT_ROOT)
 
 
 def reject_release_package_path(path: str | PurePosixPath) -> str:
@@ -612,17 +313,8 @@ def reject_release_package_path(path: str | PurePosixPath) -> str:
     return normalized
 
 
-def current_catalog_lock_name(project: Path) -> str:
-    root = _require_project(project)
-    lock_root = root / "src/research_pipeline/catalog/default_lock"
-    name = (lock_root / "CURRENT").read_text(encoding="utf-8").strip()
-    if not name or PurePosixPath(name).name != name or not (lock_root / name).is_dir():
-        raise ValueError("Catalog CURRENT 未指向唯一现有 lock 目录")
-    return name
-
-
 def package_file_paths(project: Path) -> tuple[str, ...]:
-    """返回公开发行包文件；私有 Catalog 声明与 lock 必须由使用者显式提供。"""
+    """递归收录公开包文件，包括 LEAN 子包和 Python 桥。私有 Catalog 由使用者提供。"""
 
     root = _require_project(project)
     result: list[str] = []
@@ -635,8 +327,7 @@ def package_file_paths(project: Path) -> tuple[str, ...]:
             package_relative = path.relative_to(package_root).parts
             if (
                 package_name == "research_pipeline"
-                and package_relative[:2]
-                in {("catalog", "default_lock"), ("catalog", "definitions")}
+                and package_relative[:2] in {("catalog", "default_lock"), ("catalog", "definitions")}
             ):
                 continue
             if (
@@ -657,10 +348,7 @@ def package_file_paths(project: Path) -> tuple[str, ...]:
                 and path.name not in {"minute_capability_manifest.v3.json", "minute_inventory.v3.public.json"}
             ):
                 continue
-            if (
-                any(part.lower() in _FORBIDDEN_PARTS for part in PurePosixPath(relative).parts)
-                or relative.lower().endswith(_FORBIDDEN_SUFFIXES)
-            ):
+            if _is_forbidden_path(PurePosixPath(relative)):
                 continue
             result.append(reject_release_package_path(relative))
     if not result:
@@ -671,17 +359,16 @@ def package_file_paths(project: Path) -> tuple[str, ...]:
 def core_release_paths(project: Path) -> tuple[str, ...]:
     root = _require_project(project)
     examples = tuple(
-        path.relative_to(root).as_posix()
+        path
         for example in ("lean_quickstart", "lean_futures", "custom_metric", "turnover_factor")
-        for path in (root / "examples" / example).rglob("*")
-        if path.is_file()
-        and path.suffix.lower() in _PUBLIC_EXAMPLE_SUFFIXES
-        and not any(part.lower() in _FORBIDDEN_PARTS for part in path.parts)
-        and not path.name.lower().endswith(_FORBIDDEN_SUFFIXES)
+        for path in _scan_dir(root, f"examples/{example}", suffixes=_PUBLIC_EXAMPLE_SUFFIXES)
     )
     required = (
-        *CORE_ROOT_FILES, *CORE_DOC_FILES, *LEAN_INSTALL_FILES,
-        *examples, *package_file_paths(root),
+        *CORE_ROOT_FILES,
+        *_core_doc_files(root),
+        *_lean_install_files(root),
+        *examples,
+        *package_file_paths(root),
     )
     missing = [path for path in required if not (root / path).is_file()]
     if missing:
@@ -704,41 +391,23 @@ def public_source_paths(project: Path) -> tuple[str, ...]:
     root = _require_project(project)
     required = (
         *PUBLIC_ROOT_FILES,
+        *BUILD_SUPPORT_FILES,
         *package_file_paths(root),
-        *PUBLIC_DOC_FILES,
-        *PUBLIC_EXAMPLE_ROOT_FILES,
-        *PUBLIC_GITHUB_FILES,
-        *PUBLIC_TEST_FILES,
-        *PUBLIC_TOOL_FILES,
-        *PUBLIC_INTEGRATION_FILES,
+        *_public_doc_files(root),
+        *_public_example_files(root),
+        *_public_github_files(root),
+        *_public_test_files(root),
+        *_public_tool_files(root),
+        *_public_integration_files(root),
         "release/framework-boundary/policy.json",
     )
     governance = tuple(path for path in PUBLIC_GOVERNANCE_FILES if (root / path).is_file())
     missing = [path for path in required if not (root / path).is_file()]
     if missing:
         raise ValueError(f"公开源码清单文件缺失: {missing}")
-    examples: list[str] = []
-    for project_name in PUBLIC_EXAMPLE_PROJECTS:
-        example_root = root / "examples" / project_name
-        if not example_root.is_dir():
-            raise ValueError(f"公开示例目录缺失: examples/{project_name}")
-        paths = tuple(path for path in example_root.rglob("*") if path.is_file())
-        if not paths:
-            raise ValueError(f"公开示例目录为空: examples/{project_name}")
-        for path in paths:
-            relative = path.relative_to(root).as_posix()
-            if (
-                any(part.lower() in _FORBIDDEN_PARTS for part in path.parts)
-                or relative.lower().endswith(_FORBIDDEN_SUFFIXES)
-            ):
-                continue
-            if path.suffix.lower() not in _PUBLIC_EXAMPLE_SUFFIXES:
-                raise ValueError(f"公开示例包含未允许文件: {relative}")
-            examples.append(relative)
-    result = tuple(sorted({
-        _validate_relative(path) for path in (*required, *governance, *examples)
-    }))
+    result = tuple(sorted({_validate_relative(path) for path in (*required, *governance)}))
     forbidden_roots = (
+        "project_extensions/",
         "replacement_acceptance/",
         "research_packages/",
         "retirement_migration/",
@@ -789,32 +458,9 @@ def file_digests(project: Path, paths: Iterable[str]) -> dict[str, str]:
     }
 
 
-def _is_current_package_path(path: str, *, current_lock: str | None) -> bool:
-    normalized = _validate_relative(path)
-    relative = PurePosixPath(normalized)
-    if relative.parts[:2] == ("src", "factor_contracts"):
-        return True
-    package_prefix = PurePosixPath("src/research_pipeline")
-    try:
-        package_relative = relative.relative_to(package_prefix)
-    except ValueError:
-        return False
-    if package_relative.parts[:2] != ("catalog", "default_lock"):
-        return True
-    tail = package_relative.parts[2:]
-    return bool(tail) and tail[0] in {"CURRENT", current_lock}
-
-
 def _tracked_package_paths(project: Path) -> set[str]:
-    """返回 Git 已跟踪的当前包文件，包含工作区中已删除的文件。"""
-
-    current_file = project / "src/research_pipeline/catalog/default_lock/CURRENT"
-    current = current_catalog_lock_name(project) if current_file.is_file() else None
     completed = subprocess.run(
-        [
-            "git", "-C", str(project), "ls-files", "-z", "--",
-            "src/factor_contracts", "src/research_pipeline",
-        ],
+        ["git", "-C", str(project), "ls-files", "-z", "--", "src/factor_contracts", "src/research_pipeline"],
         check=True,
         capture_output=True,
     )
@@ -823,7 +469,7 @@ def _tracked_package_paths(project: Path) -> set[str]:
         if not raw:
             continue
         candidate = raw.decode("utf-8", errors="surrogateescape").replace("\\", "/")
-        if _is_current_package_path(candidate, current_lock=current):
+        if not _is_forbidden_path(PurePosixPath(candidate)):
             result.add(candidate)
     return result
 
@@ -858,11 +504,7 @@ def allowlisted_source_dirty(project: Path, paths: Iterable[str]) -> bool:
         if "R" in status_code or "C" in status_code:
             if index >= len(records) or not records[index]:
                 raise ValueError("Git rename/copy 状态缺少源路径")
-            candidates.append(
-                records[index]
-                .decode("utf-8", errors="surrogateescape")
-                .replace("\\", "/")
-            )
+            candidates.append(records[index].decode("utf-8", errors="surrogateescape").replace("\\", "/"))
             index += 1
         for candidate in candidates:
             if prefix and candidate.startswith(prefix):
@@ -945,12 +587,15 @@ __all__ = [
     "BUILD_SUPPORT_FILES",
     "CORE_ROOT_FILES",
     "CORE_DOC_FILES",
+    "LEAN_INSTALL_FILES",
+    "PUBLIC_DOC_FILES",
+    "PUBLIC_EXAMPLE_PROJECTS",
+    "PUBLIC_INTEGRATION_FILES",
     "UNIT_CORE_TEST_FILES",
     "allowlisted_source_dirty",
     "build_input_paths",
     "copy_paths",
     "core_release_paths",
-    "current_catalog_lock_name",
     "file_digests",
     "package_file_paths",
     "public_source_paths",

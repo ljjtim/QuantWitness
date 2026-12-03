@@ -1,0 +1,88 @@
+{
+  "events": [
+    {
+      "event_id": 1001,
+      "industry": "industry-a",
+      "log_cap": -1.0,
+      "revision_strength": 0.7,
+      "event_visible_at": "2024-04-02T09:30:00+08:00",
+      "revision_created_at": "2024-04-01T15:00:00+08:00",
+      "revision_first_visible_at": "2024-04-02T09:00:00+08:00",
+      "revision_revised_at": "2024-04-02T09:00:00+08:00",
+      "industry_available_at": "2024-04-01T15:00:00+08:00",
+      "market_cap_available_at": "2024-04-01T15:00:00+08:00",
+      "entry_at": "2024-04-03T09:30:00+08:00",
+      "future_session_opens": [
+        "2024-04-03T09:30:00+08:00"
+      ],
+      "peers": [
+        {
+          "industry": "industry-a",
+          "log_cap": 1.0,
+          "revision_strength": -0.7,
+          "revision_first_visible_at": "2024-04-02T09:00:00+08:00",
+          "industry_available_at": "2024-04-01T15:00:00+08:00",
+          "market_cap_available_at": "2024-04-01T15:00:00+08:00"
+        }
+      ]
+    },
+    {
+      "event_id": 1002,
+      "industry": "industry-a",
+      "log_cap": 0.0,
+      "revision_strength": -0.3,
+      "event_visible_at": "2024-05-07T09:30:00+08:00",
+      "revision_created_at": "2024-05-06T15:00:00+08:00",
+      "revision_first_visible_at": "2024-05-07T09:00:00+08:00",
+      "revision_revised_at": "2024-05-07T09:00:00+08:00",
+      "industry_available_at": "2024-05-06T15:00:00+08:00",
+      "market_cap_available_at": "2024-05-06T15:00:00+08:00",
+      "entry_at": "2024-05-08T09:30:00+08:00",
+      "future_session_opens": [
+        "2024-05-08T09:30:00+08:00"
+      ],
+      "peers": [
+        {
+          "industry": "industry-a",
+          "log_cap": 0.0,
+          "revision_strength": 0.3,
+          "revision_first_visible_at": "2024-05-07T09:00:00+08:00",
+          "industry_available_at": "2024-05-06T15:00:00+08:00",
+          "market_cap_available_at": "2024-05-06T15:00:00+08:00"
+        }
+      ]
+    },
+    {
+      "event_id": 1003,
+      "industry": "industry-b",
+      "log_cap": -1.0,
+      "revision_strength": 0.0,
+      "event_visible_at": "2024-06-04T09:30:00+08:00",
+      "revision_created_at": "2024-06-03T15:00:00+08:00",
+      "revision_first_visible_at": "2024-06-04T09:00:00+08:00",
+      "revision_revised_at": "2024-06-04T09:00:00+08:00",
+      "industry_available_at": "2024-06-03T15:00:00+08:00",
+      "market_cap_available_at": "2024-06-03T15:00:00+08:00",
+      "entry_at": "2024-06-05T09:30:00+08:00",
+      "future_session_opens": [
+        "2024-06-05T09:30:00+08:00"
+      ],
+      "peers": [
+        {
+          "industry": "industry-b",
+          "log_cap": 1.0,
+          "revision_strength": 0.0,
+          "revision_first_visible_at": "2024-06-04T09:00:00+08:00",
+          "industry_available_at": "2024-06-03T15:00:00+08:00",
+          "market_cap_available_at": "2024-06-03T15:00:00+08:00"
+        }
+      ]
+    }
+  ],
+  "expected_scores": {
+    "1001": 0.8,
+    "1002": -0.3,
+    "1003": 0.1
+  },
+  "historical_parquet_base64": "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QUFBQUFLQUF3QUJnQUZBQWdBQ2dBQUFBQUJCQUFNQUFBQUNBQUlBQUFBQkFBSUFBQUFCQUFBQUFZQUFBQTRBUUFBNEFBQUFKUUFBQUJrQUFBQU5BQUFBQVFBQUFEdy92Ly9BQUFCQlJBQUFBQWNBQUFBQkFBQUFBQUFBQUFKQUFBQVlXeG5iM0pwZEdodEFBQUE0UDcvL3h6Ly8vOEFBQUVGRUFBQUFCd0FBQUFFQUFBQUFBQUFBQWdBQUFCbGJuUnllVjloZEFBQUFBQU0vLy8vU1AvLy93QUFBUVVRQUFBQUhBQUFBQVFBQUFBQUFBQUFDZ0FBQUhacGMybGliR1ZmWVhRQUFEai8vLzkwLy8vL0FBQUJBeEFBQUFBMEFBQUFCQUFBQUFBQUFBQWFBQUFBYm1WMWRISmhiR2w2WldSZmNtVjJhWE5wYjI1ZmMyTnZjbVVBQUFBQUJnQUlBQVlBQmdBQUFBQUFBZ0M4Ly8vL0FBQUJBaEFBQUFBc0FBQUFCQUFBQUFBQUFBQVFBQUFBYUc5eWFYcHZibDl6WlhOemFXOXVjd0FBQUFBSUFBd0FDQUFIQUFnQUFBQUFBQUFCUUFBQUFCQUFGQUFJQUFZQUJ3QU1BQUFBRUFBUUFBQUFBQUFCQlJBQUFBQWdBQUFBQkFBQUFBQUFBQUFJQUFBQVpYWmxiblJmYVdRQUFBQUFCQUFFQUFRQUFBQT0AGCBwYXJxdWV0LWNwcC1hcnJvdyB2ZXJzaW9uIDIxLjAuMBlsHAAAHAAAHAAAHAAAHAAAHAAAAPgFAABQQVIx"
+}

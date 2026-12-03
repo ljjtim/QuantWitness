@@ -52,7 +52,7 @@
       "h": 90,
       "kind": "ai",
       "source": "src/research_pipeline/research/modeling/qlib.py",
-      "detail": "Qlib 提供日频模型与处理器；LEAN 通过 integrations/lean 接入股票和 ETF 日线及一分钟策略。框架负责准入、PIT、holdout、运行恢复和 Result 发布。"
+      "detail": "Qlib 提供日频模型与处理器；LEAN 通过 integrations/lean 接入中国股票、ETF 及人民币期货日线与一分钟策略。框架负责准入、PIT、holdout、运行恢复和 Result 发布。"
     },
     {
       "id": "catalog",
@@ -159,20 +159,20 @@
       "w": 270,
       "h": 90,
       "kind": "check",
-      "source": "src/research_pipeline/domain/spot_account.py",
-      "detail": "定义市场、订单、持仓、现金、信用、保证金和公司行动的数据类型与规则口径。账户和市场规则按实际资产、品种、日期及来源声明。"
+      "source": "src/research_pipeline/domain/trading.py",
+      "detail": "定义市场、订单、持仓、现金、期货规则、交易时段和公司行动的数据类型与规则口径。账户和市场规则按实际资产、品种、日期及来源声明。"
     },
     {
       "id": "simulation",
       "label": "原生交易执行",
-      "sub": "LEAN/",
+      "sub": "runtime/lean · C# LEAN",
       "x": 410,
       "y": 820,
       "w": 270,
       "h": 90,
       "kind": "core",
-      "source": "src/research_pipeline/runtime/lean_strategy_execution.py",
-      "detail": "提供金额、费用、订单、结算、公司行动和账本等当前原生交易执行。股票与 ETF 日线和一分钟策略由 LEAN 执行，资金、可卖量、T+1 和权益到账在实际转换处检查。"
+      "source": "src/research_pipeline/runtime/lean/execution.py",
+      "detail": "通过 runtime/lean 与 integrations/lean/engine 原生执行中国股票、ETF 及人民币期货日线与一分钟策略，资金、可卖量、T+1、保证金与权益到账在实际状态转换处检查。"
     },
     {
       "id": "results",
@@ -188,15 +188,15 @@
     },
     {
       "id": "evidence",
-      "label": "结果分析与报告",
+      "label": "报告投影与展示",
       "sub": "evidence/",
       "x": 1120,
       "y": 820,
       "w": 270,
       "h": 90,
       "kind": "check",
-      "source": "src/research_pipeline/evidence/result_analysis.py",
-      "detail": "直接读取正式 Result，按显式窗口、单位和费用政策生成 AnalysisResult，并提供 Qlib 与 LEAN 报告投影。分析与报告不修改 Result 或提高结论级别。"
+      "source": "src/research_pipeline/evidence/lean_report.py",
+      "detail": "直接读取正式 Result，提供 Qlib 模型/组合报告与 LEAN 交易诊断报告投影（唯一 LEAN 仿真表支持省略 --request 简写）。报告不修改 Result 或提高结论级别。"
     },
     {
       "id": "operations",
@@ -520,7 +520,7 @@
     "Workspace execute 一次 prepare + admit；独立 package lint 是主动诊断入口。",
     "只读查询默认直接读取来源，--persist-inputs 才保存查询输入；PIT 和持久 holdout 约束继续执行。",
     "Runtime 成功后由应用层发布 Result；报告、比较、分析、导出与开发反馈直接消费正式结果。",
-    "Qlib 负责日频模型；LEAN 负责股票与 ETF 日线和一分钟执行，入口见 integrations/lean；simulation 提供原生交易执行。",
+    "Qlib 负责日频模型；LEAN 负责股票、ETF 与人民币期货日线及一分钟原生交易执行，入口见 runtime/lean/ 与 integrations/lean/。",
     "全部节点成功但 Result 未发布时，resume 只重试组装；报告失败保留 Result，单独重报。operations 与 platform 为全链提供支持。"
   ]
 }

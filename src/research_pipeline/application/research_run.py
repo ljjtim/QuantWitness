@@ -6,6 +6,7 @@ from __future__ import annotations
 from research_pipeline.platform.directory_watch import project_bundle_check_scope
 
 from argparse import Namespace
+from dataclasses import replace
 import json
 import hashlib
 from pathlib import Path
@@ -65,36 +66,49 @@ from .research_plan_store import (
     load_operator_graph_research_plan, read_prepared_research_plan,
 )
 from .command_suggestion import command_suggestion
+from .runtime_options import RuntimeOptions
 
 
-def _execute(args, *, prepared_plan=None) -> dict[str, object]:
-    return _execute_operator_graph(args, prepared_plan=prepared_plan)
+def _execute(args, *, prepared_plan=None, runtime_options: RuntimeOptions | None = None) -> dict[str, object]:
+    if runtime_options is None:
+        return _execute_operator_graph(args, prepared_plan=prepared_plan)
+    return _execute_operator_graph(args, prepared_plan=prepared_plan, runtime_options=runtime_options)
 
 
 @project_bundle_check_scope()
-def _execute_operator_graph(args, *, prepared_plan=None) -> dict[str, object]:
+def _execute_operator_graph(
+    args, *, prepared_plan=None, runtime_options: RuntimeOptions | None = None,
+) -> dict[str, object]:
     from research_pipeline.platform.audit_mode import strict_audit_scope
     from research_pipeline.platform.lean_runtime import lean_runtime_check_scope
-    _require_formal_execution_arguments(args)
+    options = RuntimeOptions.from_namespace(args) if runtime_options is None else runtime_options
+    _require_formal_execution_arguments(options)
     if getattr(args, "acceptance_proof", None) is not None:
         raise ValueError("acceptance-proof 已删除；研究复现请使用项目算法测试")
-    _validate_run_paths(args)
-    _validate_input_storage_reuse(args)
+    typed_arguments = {} if runtime_options is None else {"runtime_options": options}
+    _validate_run_paths(args, **typed_arguments)
+    _validate_input_storage_reuse(options)
     restore = getattr(args, "runtime_resume", False) and not getattr(args, "runtime_rerun_parent_root", None)
     original_audit = getattr(args, "strict_audit", False)
     owner = RuntimeLiveness(args.run_root, run_id=None, phase="starting").start()
     try:
         with strict_audit_scope(original_audit, frozen_cache_audit=original_audit if restore else None), lean_runtime_check_scope():
-            return _execute_owned_operator_graph(args, owner, prepared_plan=prepared_plan)
+            return _execute_owned_operator_graph(args, owner, prepared_plan=prepared_plan, **typed_arguments)
     finally:
         owner.stop()
 
 
-def _execute_owned_operator_graph(args, owner: RuntimeLiveness, *, prepared_plan=None) -> dict[str, object]:
+def _execute_owned_operator_graph(
+    args, owner: RuntimeLiveness, *, prepared_plan=None, runtime_options: RuntimeOptions | None = None,
+) -> dict[str, object]:
     started = perf_counter()
+    options = RuntimeOptions.from_namespace(args) if runtime_options is None else runtime_options
     if getattr(args, "execution_engine", "unified") != "unified":
         raise ValueError("execution_engine 迁移参数已删除；正式运行只使用统一 Runtime")
-    _require_data_run_arguments(args)
+    if runtime_options is None:
+        _require_data_run_arguments(args)
+    else:
+        _require_data_run_arguments(args, runtime_options=options)
     from_disk = prepared_plan is None
     if from_disk:
         prepared_plan = read_prepared_research_plan(target=args.plan)
@@ -110,38 +124,40 @@ def _execute_owned_operator_graph(args, owner: RuntimeLiveness, *, prepared_plan
     if args.root_seed != manifest["root_seed"] or args.clock != manifest["fixed_clock"]:
         raise ValueError("run 的 clock/root_seed 必须与算子图计划完全一致")
     if minute_scan_plans:
-        minute_root = getattr(args, "minute_data_root", None)
+        minute_root = options.minute_data_root
         if minute_root is None or Path(minute_root).resolve() != Path(manifest["minute_data_root"]).resolve():
             raise ValueError("运行 minute-data-root 必须与准入来源一致")
         if from_disk:
             from research_pipeline.data_plane.minute_scan import verify_minute_scan_source
             for scan_plan in minute_scan_plans.values():
                 verify_minute_scan_source(scan_plan, allowed_root=minute_root)
-    _validate_frozen_input_source(args, manifest)
+    _validate_frozen_input_source(options, manifest)
     from .daily_schedule import verify_schedule_sources
     verify_schedule_sources(recipe, args)
     implementation_manifest_hash = admitted_implementation_manifest_hash(registry)
-    resource_capacity = _runtime_resource_capacity(args)
-    args.workers = _resolve_worker_count(
-        requested=getattr(args, "workers", None),
-        mode=args.mode,
+    resource_capacity = _runtime_resource_capacity(options)
+    workers = _resolve_worker_count(
+        requested=options.workers,
+        mode=options.mode,
         dag=dag,
         capacity=resource_capacity,
         registry=registry,
     )
+    options = replace(options, workers=workers)
+    args.workers = workers
     declared_process_slots = operator_process_slots_by_node(
         dag,
         recipe,
         registry,
     )
     required_process_slots = max(declared_process_slots.values())
-    if args.mode != ExecutionMode.DETERMINISTIC_SERIAL.value:
+    if options.mode != ExecutionMode.DETERMINISTIC_SERIAL.value:
         required_process_slots = max(required_process_slots, spawn_base_process_slots()) + supervisor_process_slots()
-    _validate_resource_governance_arguments(args, required_process_slots=required_process_slots)
+    _validate_resource_governance_arguments(options, required_process_slots=required_process_slots)
     database = None if not args.data_db else Path(args.data_db).resolve()
     if database is not None and not database.is_file():
         raise ValueError("显式只读 data-db 不存在")
-    source_databases = _source_database_arguments(args)
+    source_databases = _source_database_arguments(options)
     database_probe = None if database is None else (database.stat().st_size, database.stat().st_mtime_ns)
     source_database_probes = {
         profile: (path.stat().st_size, path.stat().st_mtime_ns)
@@ -175,6 +191,7 @@ def _execute_owned_operator_graph(args, owner: RuntimeLiveness, *, prepared_plan
     runtime_projections: list[RuntimeProjection] = []
     runtime_result = _execute_unified_operator_runtime(
         args=args,
+        options=options,
         result_spec=prepared_plan.result_spec,
         minute_scope_inputs=minute_scope_inputs,
         minute_scan_plans=minute_scan_plans,
@@ -185,11 +202,7 @@ def _execute_owned_operator_graph(args, owner: RuntimeLiveness, *, prepared_plan
         registry=registry,
         database=database,
         source_databases=source_databases,
-        minute_data_root=(
-            None
-            if not getattr(args, "minute_data_root", None)
-            else Path(args.minute_data_root).resolve()
-        ),
+        minute_data_root=Path(options.minute_data_root).resolve() if options.minute_data_root else None,
         resource_capacity=resource_capacity,
         owner=owner,
         projection_sink=runtime_projections.append,
@@ -385,10 +398,12 @@ def _execute_unified_operator_runtime(
     result_spec=None, minute_scope_inputs=None,
     minute_scan_plans=None,
     projection_sink: Callable[[RuntimeProjection], None] | None = None,
+    options: RuntimeOptions | None = None,
 ):
     """把现行算子实现交给唯一统一 Runtime。"""
+    options = options if options is not None else RuntimeOptions.from_namespace(args)
     runtime_root = Path(args.run_root).resolve()
-    _write_or_verify_runtime_invocation(runtime_root, args)
+    _write_or_verify_runtime_invocation(runtime_root, args, options=options)
     node_parameters = {
         node.node_id: node.to_dict()["parameters"] for node in recipe.nodes
     }
@@ -407,7 +422,7 @@ def _execute_unified_operator_runtime(
     environment = ResearchRunEnvironment(
         load_published_snapshot=load_published_adjustment_snapshot,
         plan_root=Path(args.plan).resolve(),
-        manifest={**manifest, "persist_inputs": bool(getattr(args, "persist_inputs", False))},
+        manifest={**manifest, "persist_inputs": bool(options.persist_inputs)},
         admitted_plans=admitted,
         database=database,
         source_databases=source_databases,
@@ -417,27 +432,27 @@ def _execute_unified_operator_runtime(
         semantics=semantics,
         fixed_clock=args.clock,
         root_seed=args.root_seed,
-        workers=args.workers,
-        resource_timeout_seconds=getattr(args, "resource_timeout_seconds", None),
+        workers=options.workers,
+        resource_timeout_seconds=options.resource_timeout_seconds,
         strategy_spec_hashes=strategy_spec_hashes,
         minute_scope_inputs=minute_scope_inputs or {},
         minute_scan_plans=minute_scan_plans or {},
         research_cost_assumption=manifest.get("research_cost_assumption"),
     )
 
-    resource_governor = _build_resource_governor(args, resource_capacity)
+    resource_governor = _build_resource_governor(options, resource_capacity)
     audit, dependencies = _build_runtime_audit_environment(
         recipe, strict=getattr(args, "strict_audit", False), shared_resources=resource_governor is not None,
     )
     service = RuntimeExecutionService(
-        no_node_timeout=getattr(args, "no_node_timeout", False),
-        no_temp_limit=getattr(args, "no_temp_limit", False),
+        no_node_timeout=options.no_node_timeout,
+        no_temp_limit=options.no_temp_limit,
         audit_environment=audit,
         numerical_backend_names=tuple(sorted(dependencies)),
         resource_capacity=resource_capacity,
         resource_governor=resource_governor,
-        local_process_slots=_local_process_slots(args),
-        resource_timeout_seconds=getattr(args, "resource_timeout_seconds", None),
+        local_process_slots=_local_process_slots(options),
+        resource_timeout_seconds=options.resource_timeout_seconds,
         project_registry=(
             registry if isinstance(registry, AdmittedProjectOperatorRegistry) else None
         ),
@@ -460,23 +475,21 @@ def _execute_unified_operator_runtime(
         "project_id": str(manifest["package_id"]),
         "root_seed": args.root_seed,
         "fixed_clock": args.clock,
-        "mode": ExecutionMode(args.mode),
-        "workers": args.workers,
+        "mode": ExecutionMode(options.mode),
+        "workers": options.workers,
         "process_slots_by_node": process_slots_by_node,
-        "reuse_run_roots": tuple(getattr(args, "reuse_run_root", ())),
+        "reuse_run_roots": options.reuse_run_root,
         "node_identity_projection": str(manifest["node_identity_projection"]),
     }
     recovery = None
     parent_run_root = getattr(args, "runtime_rerun_parent_root", None)
-    failed_reuse_root = getattr(args, "reuse_failed_run_root", None)
-    required_reused_nodes = tuple(
-        getattr(args, "require_reused_node", ())
-    )
+    failed_reuse_root = options.reuse_failed_run_root
+    required_reused_nodes = options.require_reused_node
     if required_reused_nodes and not failed_reuse_root:
         prepare_required_run_reuse(
             service=service,
             dag=dag,
-            source_run_roots=tuple(getattr(args, "reuse_run_root", ())),
+            source_run_roots=options.reuse_run_root,
             target_run_root=runtime_root,
             root_seed=args.root_seed,
             fixed_clock=args.clock,
@@ -492,7 +505,7 @@ def _execute_unified_operator_runtime(
             project_id=str(manifest["package_id"]),
             root_seed=args.root_seed,
             fixed_clock=args.clock,
-            mode=ExecutionMode(args.mode),
+            mode=ExecutionMode(options.mode),
             required_node_ids=required_reused_nodes,
             node_identity_projection=str(manifest["node_identity_projection"]),
         )
@@ -508,7 +521,7 @@ def _execute_unified_operator_runtime(
                 project_id=str(manifest["package_id"]),
                 root_seed=args.root_seed,
                 fixed_clock=args.clock,
-                mode=ExecutionMode(args.mode),
+                mode=ExecutionMode(options.mode),
                 node_id=str(args.runtime_rerun_node),
             )
     if recovery is not None:
@@ -559,16 +572,17 @@ def _build_runtime_audit_environment(recipe, *, strict=False, shared_resources=F
         else:
             dependencies[name] = typed_canonical_hash({"name": name, "version": version(name)})
     operator_manifest = build_mainline_operator_manifest()
+    runtime_root = Path(__file__).resolve().parents[1] / "runtime"
+    runtime_sources = (
+        "execution_service.py", "node_attempt_executor.py", "project_node_runner.py", "reconciliation.py",
+    )
     build_digest = typed_canonical_hash(
         {
             "operator_manifest_hash": operator_manifest.manifest_hash,
-            "runtime_execution_service": hashlib.sha256(
-                (
-                    Path(__file__).resolve().parents[1]
-                    / "runtime"
-                    / "execution_service.py"
-                ).read_bytes()
-            ).hexdigest(),
+            "runtime_execution_service": {
+                name: hashlib.sha256((runtime_root / name).read_bytes()).hexdigest()
+                for name in runtime_sources
+            },
             "resource_governor": hashlib.sha256(
                 (Path(__file__).resolve().parents[1] / "runtime" / "resource_governor.py").read_bytes()
             ).hexdigest(),
@@ -588,27 +602,29 @@ def _build_runtime_audit_environment(recipe, *, strict=False, shared_resources=F
 
 def _validate_input_storage_reuse(args) -> None:
     """复用数据节点时保持输入保存选择，防止复用跳过显式物化。"""
-    roots = list(getattr(args, "reuse_run_root", ()))
-    if getattr(args, "reuse_failed_run_root", None):
-        roots.append(args.reuse_failed_run_root)
+    options = RuntimeOptions.from_namespace(args)
+    roots = list(options.reuse_run_root)
+    if options.reuse_failed_run_root:
+        roots.append(options.reuse_failed_run_root)
     for root in roots:
         original = _load_operator_invocation(root)
-        if bool(getattr(original, "persist_inputs", False)) != bool(getattr(args, "persist_inputs", False)):
+        if bool(getattr(original, "persist_inputs", False)) != bool(options.persist_inputs):
             raise ValueError("复用运行的persist_inputs必须与本次一致；改变输入保存方式须重新运行数据节点")
 
 
-def _write_or_verify_runtime_invocation(runtime_root: Path, args) -> None:
+def _write_or_verify_runtime_invocation(
+    runtime_root: Path, args, *, options: RuntimeOptions | None = None,
+) -> None:
     """保存正式恢复所需的不可变调用参数，不把数据库内容写入运行目录。"""
+    options = options if options is not None else RuntimeOptions.from_namespace(args)
     holdout_ledger_anchor = _holdout_ledger_anchor(args)
     runtime_root.mkdir(parents=True, exist_ok=True)
     target = runtime_root / "operator-dag-invocation.json"
-    source_databases = _source_database_arguments(args)
+    source_databases = _source_database_arguments(options)
     rerun_enabled = bool(getattr(args, "runtime_rerun_parent_root", None))
-    failed_reuse_root = getattr(args, "reuse_failed_run_root", None)
-    required_reused_nodes = sorted(
-        set(getattr(args, "require_reused_node", ()))
-    )
-    resource_capacity = _runtime_resource_capacity(args)
+    failed_reuse_root = options.reuse_failed_run_root
+    required_reused_nodes = sorted(set(options.require_reused_node))
+    resource_capacity = _runtime_resource_capacity(options)
     payload = {
         "contract_version": "research-operator-dag-invocation-v17",
         "plan": str(Path(args.plan).resolve()),
@@ -618,27 +634,27 @@ def _write_or_verify_runtime_invocation(runtime_root: Path, args) -> None:
         },
         "minute_data_root": (
             None
-            if not getattr(args, "minute_data_root", None)
-            else str(Path(args.minute_data_root).resolve())
+            if not options.minute_data_root
+            else str(Path(options.minute_data_root).resolve())
         ),
         "artifact_root": str(Path(args.artifact_root).resolve()),
         "holdout_ledger_anchor": str(holdout_ledger_anchor),
         "run_root": str(runtime_root),
         "result_store": str(Path(args.result_store).resolve()),
-        "mode": args.mode,
-        "workers": args.workers,
+        "mode": options.mode,
+        "workers": options.workers,
         "root_seed": args.root_seed,
         "clock": args.clock,
         "execution_engine": "unified",
         "resource_capacity": resource_capacity.to_dict(),
-        "local_process_slots": _local_process_slots(args),
+        "local_process_slots": _local_process_slots(options),
         "reuse_run_roots": [
             str(Path(path).resolve())
-            for path in getattr(args, "reuse_run_root", ())
+            for path in options.reuse_run_root
         ],
     }
-    if getattr(args, "input_snapshot_manifest", None):
-        payload["input_snapshot_manifest"] = str(Path(args.input_snapshot_manifest).resolve())
+    if options.input_snapshot_manifest:
+        payload["input_snapshot_manifest"] = str(Path(options.input_snapshot_manifest).resolve())
     if required_reused_nodes:
         payload["required_reused_nodes"] = required_reused_nodes
     if failed_reuse_root:
@@ -648,19 +664,19 @@ def _write_or_verify_runtime_invocation(runtime_root: Path, args) -> None:
         payload["rerun_from_node"] = str(args.runtime_rerun_node)
     payload["resource_governance"] = (
         None
-        if not getattr(args, "resource_state_dir", None)
+        if not options.resource_state_dir
         else {
-            "state_dir": str(Path(args.resource_state_dir).resolve()),
-            "process_slots": args.resource_process_slots,
-            "timeout_seconds": args.resource_timeout_seconds,
-            "stale_seconds": args.resource_stale_seconds,
+            "state_dir": str(Path(options.resource_state_dir).resolve()),
+            "process_slots": options.resource_process_slots,
+            "timeout_seconds": options.resource_timeout_seconds,
+            "stale_seconds": options.resource_stale_seconds,
         }
     )
-    if getattr(args, "no_temp_limit", False):
+    if options.no_temp_limit:
         payload["no_temp_limit"] = True
-    if getattr(args, "no_node_timeout", False):
+    if options.no_node_timeout:
         payload["no_node_timeout"] = True
-    if getattr(args, "persist_inputs", False):
+    if options.persist_inputs:
         payload["persist_inputs"] = True
     from research_pipeline.platform.audit_mode import strict_cache_identity
     if strict_cache_identity():
@@ -816,13 +832,14 @@ def inspect_operator_graph(run_root: str | Path) -> dict[str, object]:
     """只读取计划闭包和 run-root，按正式身份复验 checkpoint。"""
 
     args = _load_operator_invocation(run_root)
-    _require_formal_execution_arguments(args)
+    options = RuntimeOptions.from_namespace(args)
+    _require_formal_execution_arguments(options)
     _manifest, _admitted, dag, _recipe, registry = _load_invoked_operator_graph(args)
     _require_original_research_identity(Path(run_root).resolve(), _manifest)
     audit, dependencies = _build_runtime_audit_environment(_recipe, strict=getattr(args, "strict_audit", False))
     service = RuntimeExecutionService(
-        no_node_timeout=getattr(args, "no_node_timeout", False),
-        no_temp_limit=getattr(args, "no_temp_limit", False),
+        no_node_timeout=options.no_node_timeout,
+        no_temp_limit=options.no_temp_limit,
         audit_environment=audit,
         numerical_backend_names=tuple(sorted(dependencies)),
         project_registry=(
@@ -950,23 +967,16 @@ def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     write_canonical_json_atomic(path, payload, staging=path.with_suffix(f"{path.suffix}.tmp"))
 
 
-def _validate_run_paths(args) -> None:
-    required_reused_nodes = tuple(
-        getattr(args, "require_reused_node", ())
-    )
-    if required_reused_nodes and not (
-        getattr(args, "reuse_run_root", ()) or getattr(args, "reuse_failed_run_root", None)
-    ):
+def _validate_run_paths(args, *, runtime_options: RuntimeOptions | None = None) -> None:
+    options = RuntimeOptions.from_namespace(args) if runtime_options is None else runtime_options
+    required_reused_nodes = options.require_reused_node
+    if required_reused_nodes and not (options.reuse_run_root or options.reuse_failed_run_root):
         raise ValueError("要求节点复用时必须提供 --reuse-run-root 或 --reuse-failed-run-root")
     if len(set(required_reused_nodes)) != len(required_reused_nodes):
         raise ValueError("--require-reused-node 不得重复")
-    if getattr(args, "reuse_failed_run_root", None) and getattr(
-        args, "reuse_run_root", ()
-    ):
+    if options.reuse_failed_run_root and options.reuse_run_root:
         raise ValueError("失败 run checkpoint 复用不能与完成态跨运行复用同时启用")
-    if getattr(args, "reuse_failed_run_root", None) and getattr(
-        args, "runtime_rerun_parent_root", None
-    ):
+    if options.reuse_failed_run_root and getattr(args, "runtime_rerun_parent_root", None):
         raise ValueError("失败 run checkpoint 复用不能与 rerun-from 同时启用")
     roles = {
         "plan_input": args.plan,
@@ -974,34 +984,34 @@ def _validate_run_paths(args) -> None:
         "run_output": args.run_root,
         "result_output": args.result_store,
     }
-    if getattr(args, "minute_data_root", None):
-        roles["minute_data_input"] = args.minute_data_root
-    if getattr(args, "resource_state_dir", None):
-        roles["resource_governance_output"] = args.resource_state_dir
+    if options.minute_data_root:
+        roles["minute_data_input"] = options.minute_data_root
+    if options.resource_state_dir:
+        roles["resource_governance_output"] = options.resource_state_dir
     read_only = ["plan_input"]
     if getattr(args, "data_db", None):
         roles["database_input"] = args.data_db
         read_only.append("database_input")
-    if getattr(args, "input_snapshot_manifest", None):
-        roles["input_snapshot_manifest_input"] = args.input_snapshot_manifest
+    if options.input_snapshot_manifest:
+        roles["input_snapshot_manifest_input"] = options.input_snapshot_manifest
         read_only.append("input_snapshot_manifest_input")
         from research_pipeline.data_plane.archived_inputs import load_archived_input_manifest
 
-        archived = load_archived_input_manifest(args.input_snapshot_manifest)
+        archived = load_archived_input_manifest(options.input_snapshot_manifest)
         for request_id, entry in archived["requests"].items():
             role = f"archive_{request_id}_input"
             roles[role] = entry["root"]
             read_only.append(role)
-    for index, path in enumerate(getattr(args, "reuse_run_root", ())):
+    for index, path in enumerate(options.reuse_run_root):
         role = f"reuse_run_input_{index}"
         roles[role] = path
         read_only.append(role)
-    if getattr(args, "reuse_failed_run_root", None):
-        roles["failed_reuse_run_input"] = args.reuse_failed_run_root
+    if options.reuse_failed_run_root:
+        roles["failed_reuse_run_input"] = options.reuse_failed_run_root
         read_only.append("failed_reuse_run_input")
-    if getattr(args, "minute_data_root", None):
+    if options.minute_data_root:
         read_only.append("minute_data_input")
-    for profile, path in sorted(_source_database_arguments(args).items()):
+    for profile, path in sorted(_source_database_arguments(options).items()):
         role = f"source_database_input_{profile}"
         roles[role] = str(path)
         read_only.append(role)
@@ -1011,7 +1021,8 @@ def _validate_run_paths(args) -> None:
 def _validate_frozen_input_source(args, manifest: Mapping[str, object]) -> None:
     """调用来源必须与准入时冻结的来源内容相同。"""
     declared = manifest.get("input_snapshot_manifest")
-    path = getattr(args, "input_snapshot_manifest", None)
+    options = RuntimeOptions.from_namespace(args)
+    path = options.input_snapshot_manifest
     if declared is None:
         if path:
             raise ValueError("数据库来源计划不能改用封存输入")
@@ -1027,15 +1038,16 @@ def _validate_frozen_input_source(args, manifest: Mapping[str, object]) -> None:
 
     minute_roots = {entry["root"] for entry in observed["requests"].values() if entry["kind"] == "minute"}
     if minute_roots:
-        minute_root = getattr(args, "minute_data_root", None)
+        minute_root = options.minute_data_root
         if minute_root is None or minute_roots != {str(Path(minute_root).resolve())}:
             raise ValueError("--minute-data-root 必须与冻结分钟来源一致")
     verify_archived_input_manifest(observed)
 
 
-def _require_data_run_arguments(args) -> None:
-    archive = getattr(args, "input_snapshot_manifest", None)
-    if archive and (getattr(args, "data_db", None) or getattr(args, "source_db", None)):
+def _require_data_run_arguments(args, *, runtime_options: RuntimeOptions | None = None) -> None:
+    options = RuntimeOptions.from_namespace(args) if runtime_options is None else runtime_options
+    archive = options.input_snapshot_manifest
+    if archive and (getattr(args, "data_db", None) or options.source_db):
         raise ValueError("--input-snapshot-manifest 与 --data-db/--source-db 互斥")
     if not archive and not getattr(args, "data_db", None):
         raise ValueError("正式数据研究需要 --data-db 或 --input-snapshot-manifest")
@@ -1051,10 +1063,11 @@ def _require_data_run_arguments(args) -> None:
 
 
 def _local_process_slots(args) -> int | None:
-    if getattr(args, "resource_state_dir", None):
+    options = RuntimeOptions.from_namespace(args)
+    if options.resource_state_dir:
         return None
-    slots = getattr(args, "resource_process_slots", None)
-    if slots is None and ExecutionMode(getattr(args, "mode", ExecutionMode.DETERMINISTIC_SERIAL.value)) == ExecutionMode.DETERMINISTIC_SERIAL:
+    slots = options.resource_process_slots
+    if slots is None and ExecutionMode(options.mode) is ExecutionMode.DETERMINISTIC_SERIAL:
         return DEFAULT_RUNTIME_LOCAL_PROCESS_SLOTS
     return slots
 
@@ -1064,19 +1077,16 @@ def _validate_resource_governance_arguments(
     *,
     required_process_slots: int = 1,
 ) -> ResourceCapacity:
-    capacity = _runtime_resource_capacity(args)
-    state_dir = getattr(args, "resource_state_dir", None)
-    if not state_dir:
-        if getattr(args, "resource_timeout_seconds", None) is not None:
+    options = RuntimeOptions.from_namespace(args)
+    capacity = _runtime_resource_capacity(options)
+    if not options.resource_state_dir:
+        if options.resource_timeout_seconds is not None:
             raise ValueError("resource-timeout-seconds 只能与 --resource-state-dir 一起提供")
-        slots = _local_process_slots(args)
+        slots = _local_process_slots(options)
         if slots is not None and (type(slots) is not int or slots < required_process_slots):
             raise ValueError("resource-process-slots 小于已准入算子的真实进程槽要求")
         return capacity
-    shared_values = (
-        getattr(args, "resource_process_slots", None),
-        getattr(args, "resource_timeout_seconds", None),
-    )
+    shared_values = (options.resource_process_slots, options.resource_timeout_seconds)
     if any(
         value is None
         or isinstance(value, bool)
@@ -1087,38 +1097,39 @@ def _validate_resource_governance_arguments(
         raise ValueError(
             "显式跨进程治理必须提供正数 process-slots 和 timeout"
         )
-    if getattr(args, "resource_stale_seconds", 0) <= 0:
+    if options.resource_stale_seconds <= 0:
         raise ValueError("resource-stale-seconds 必须为正数")
-    if int(args.resource_process_slots) < required_process_slots:
+    if int(options.resource_process_slots) < required_process_slots:
         raise ValueError("resource-process-slots 小于已准入算子的真实进程槽要求")
     return capacity
 
 
 def _build_resource_governor(
-    args,
+    options: RuntimeOptions,
     capacity: ResourceCapacity,
 ) -> ResourceGovernor | None:
-    if not getattr(args, "resource_state_dir", None):
+    if not options.resource_state_dir:
         return None
     from research_pipeline.runtime.resource_pool import ResourceGovernor, ResourceGovernorConfig
 
     config = ResourceGovernorConfig(
-        Path(args.resource_state_dir),
+        Path(options.resource_state_dir),
         ResourceVector(
             capacity.memory_bytes,
             capacity.cpu_slots,
             capacity.temp_bytes,
-            args.resource_process_slots,
+            options.resource_process_slots,
         ),
-        stale_after_seconds=args.resource_stale_seconds,
+        stale_after_seconds=options.resource_stale_seconds,
     )
     return ResourceGovernor(config)
 
 
 def _runtime_resource_capacity(args) -> ResourceCapacity:
-    memory_bytes = getattr(args, "resource_memory_bytes", None)
-    cpu_slots = getattr(args, "resource_cpu_slots", None)
-    scratch_bytes = getattr(args, "resource_scratch_bytes", None)
+    options = RuntimeOptions.from_namespace(args)
+    memory_bytes = options.resource_memory_bytes
+    cpu_slots = options.resource_cpu_slots
+    scratch_bytes = options.resource_scratch_bytes
     memory_bytes = (
         DEFAULT_RUNTIME_MEMORY_BYTES if memory_bytes is None else memory_bytes
     )
@@ -1129,14 +1140,15 @@ def _runtime_resource_capacity(args) -> ResourceCapacity:
     return ResourceCapacity(
         memory_bytes=memory_bytes,
         cpu_slots=cpu_slots,
-        temp_bytes=None if getattr(args, "no_temp_limit", False) else scratch_bytes,
+        temp_bytes=None if options.no_temp_limit else scratch_bytes,
         max_workers=cpu_slots,
     )
 
 
 def _require_formal_execution_arguments(args) -> None:
-    workers = getattr(args, "workers", None)
-    mode = ExecutionMode(getattr(args, "mode", ExecutionMode.DETERMINISTIC_SERIAL.value))
+    options = RuntimeOptions.from_namespace(args)
+    workers = options.workers
+    mode = ExecutionMode(options.mode)
     if workers is not None and (type(workers) is not int or workers < 1):
         raise ValueError("workers 必须是正整数")
     if mode is ExecutionMode.DETERMINISTIC_SERIAL and workers not in (None, 1):
@@ -1162,7 +1174,7 @@ def _resolve_worker_count(
 
 
 def _source_database_arguments(args) -> dict[str, Path]:
-    raw_values = getattr(args, "source_db", ()) or ()
+    raw_values = RuntimeOptions.from_namespace(args).source_db
     if not isinstance(raw_values, (list, tuple)):
         raise ValueError("source-db 参数必须可重复传入")
     result: dict[str, Path] = {}

@@ -135,7 +135,7 @@ def test_html_request_parameters_and_parser():
 
     for prefix in (["report"], ["report", "--package", "fixture"]):
         args = build_parser().parse_args([*prefix, "--result", "result", "--result-store", "store", "--format", "html"])
-        with pytest.raises(ValueError, match="--output.*--request"):
+        with pytest.raises(ValueError, match="--output"):
             prepare_qlib_request(args)
 
 

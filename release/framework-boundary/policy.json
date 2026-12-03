@@ -15,7 +15,7 @@
     "next_calendar_month_last_session"
   ],
   "scan_paths": ["."],
-  "exclude_paths": ["catalog/default_lock"],
+  "exclude_paths": [],
   "structural_rules": {
     "graph_loader_calls": ["_load_graph_plan", "load_graph_plan", "load_operator_graph_plan"],
     "sibling_node_lookup_calls": ["_node", "find_node", "require_node"],

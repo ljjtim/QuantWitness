@@ -74,8 +74,10 @@ def _install_services(monkeypatch, *, fail=None, finalized=True):
         )
         return {"output": str(output), "execution_ready": True}, prepared
 
-    def run(args, *, prepared_plan=None):
+    def run(args, *, prepared_plan=None, runtime_options=None):
         capture("run", args)
+        if runtime_options is not None:
+            arguments["run"].update(runtime_options.to_dict())
         return {
             "status": "result_finalized" if finalized else "succeeded",
             "result_id": "a" * 64,
@@ -111,7 +113,9 @@ def _command(tmp_path):
 
 def test_workspace_execute_delegates_same_inputs_and_result(monkeypatch, tmp_path, capsys):
     calls, args = _install_services(monkeypatch)
-    argv = _command(tmp_path)
+    argv = [*_command(tmp_path), "--mode", "bounded_parallel", "--workers", "2",
+            "--resource-cpu-slots", "3", "--resource-scratch-bytes", "0",
+            "--no-temp-limit", "--persist-inputs"]
     assert main(argv) == 0
     payload = json.loads(capsys.readouterr().out)
     data = payload["data"]
@@ -124,6 +128,11 @@ def test_workspace_execute_delegates_same_inputs_and_result(monkeypatch, tmp_pat
     assert args["run"]["root_seed"] == 1701
     assert args["run"]["plan"] == args["admit"]["output"]
     assert args["admit"]["extension_bundle"] == ["operator-bundle"]
+    for name, expected in (
+        ("mode", "bounded_parallel"), ("workers", 2), ("resource_cpu_slots", 3),
+        ("resource_scratch_bytes", 0), ("no_temp_limit", True), ("persist_inputs", True),
+    ):
+        assert args["admit"][name] == args["run"][name] == expected
     assert args["report"]["result"] == data["result_directory"]
     assert args["report"]["result_store"] == data["result_store"]
     assert not (Path(data["execution_root"]) / "verification").exists()
@@ -210,3 +219,46 @@ def test_workspace_failure_suggests_result_bound_followup(monkeypatch, tmp_path,
     assert followup.result_store == data["result_store"]
     assert followup.result == data["result_directory"]
     assert followup.output is None
+
+
+def test_workspace_resource_forecast_stderr_is_quiet_in_machine_modes_and_without_shortages(capsys):
+    from types import SimpleNamespace
+    from research_pipeline.application.workspace_flow import _emit_resource_forecast
+
+    shortage = {"status": "advisory", "shortages": [{"node_id": "sim", "dimension": "memory_bytes"}]}
+    clear = {"status": "advisory", "shortages": []}
+
+    _emit_resource_forecast(SimpleNamespace(json=True, summary=False), shortage)
+    _emit_resource_forecast(SimpleNamespace(json=False, summary=True), shortage)
+    _emit_resource_forecast(SimpleNamespace(json=False, summary=False), clear)
+    assert capsys.readouterr().err == ""
+
+    _emit_resource_forecast(SimpleNamespace(json=False, summary=False), shortage)
+    assert "资源建议:" in capsys.readouterr().err
+
+
+def test_workspace_finish_suggests_lean_html_report_only_for_unique_lean_result(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from research_pipeline.application.workspace_flow import _lean_html_report_suggestion
+    from research_pipeline.cli.parser import build_parser
+
+    monkeypatch.setattr(
+        "research_pipeline.results.delivery.inspect_result_bundle",
+        lambda result_dir, result_store=None: SimpleNamespace(result_id="r1", tables=()),
+    )
+    monkeypatch.setattr(
+        "research_pipeline.evidence.lean_report.build_default_lean_report_request",
+        lambda bundle: {"contract_version": "lean-research-report-v1"},
+    )
+    suggestion = _lean_html_report_suggestion(str(tmp_path / "res"), str(tmp_path / "store"), tmp_path / "exec")
+    parsed = build_parser().parse_args(suggestion["next_command_argv"][3:])
+    assert parsed.command == "report"
+    assert parsed.format == "html"
+    assert parsed.result == str(tmp_path / "res")
+    assert parsed.output == str(tmp_path / "exec" / "report.html")
+
+    monkeypatch.setattr(
+        "research_pipeline.evidence.lean_report.build_default_lean_report_request",
+        lambda bundle: (_ for _ in ()).throw(ValueError("not lean")),
+    )
+    assert _lean_html_report_suggestion(str(tmp_path / "res"), str(tmp_path / "store"), tmp_path / "exec") == {}

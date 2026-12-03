@@ -76,6 +76,22 @@ def test_same_path_fixed_material_changes_are_rejected(tmp_path, changed):
         request.freeze()
 
 
+def test_single_file_package_is_frozen_as_source_material(tmp_path):
+    from research_pipeline.packages.store import PACKAGE_FILES, SINGLE_PACKAGE_FILE
+
+    payload = request_payload(tmp_path / "session")
+    package = Path(payload["base_package"])
+    for relative in PACKAGE_FILES:
+        (package / relative).unlink()
+    single = package / SINGLE_PACKAGE_FILE
+    single.write_text("package: {}\nsources: []\nlocalization: []\nspec: {}\n", encoding="utf-8")
+    request = FrozenRequest.from_dict(payload)
+    request.freeze()
+    single.write_text("package: {}\nsources: []\nlocalization: []\nspec: {changed: true}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="已改变"):
+        request.freeze()
+
+
 def test_inspect_does_not_create_session(tmp_path, monkeypatch, capsys):
     from quantwitness_rdagent.__main__ import main
     payload = request_payload(tmp_path / "session")

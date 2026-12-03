@@ -143,7 +143,7 @@ class PackageCampaign(Campaign):
 
     def prepare_data(self, data_loader=None):
         from research_pipeline.packages import load_research_package
-        from research_pipeline.packages.store import PACKAGE_FILES
+        from research_pipeline.packages.store import package_declaration_files
         from research_pipeline.packages.variants import expand_research_package_variants, VARIANT_SET_VERSION
         from research_pipeline.data_plane.archived_inputs import load_archived_input_manifest
         from research_pipeline.data_plane import PathRolePolicy, resolve_as_of_cutoff
@@ -160,7 +160,8 @@ class PackageCampaign(Campaign):
             _check_range(query["time_range"], self.payload["development"])
             if resolve_as_of_cutoff(query["as_of"], reference_clock=_time(self.payload["development"]["as_of"]), field="archive.as_of") > _time(self.payload["development"]["as_of"]):
                 raise ValueError("输入归档可见时点晚于开发截止")
-        files = [Path(source["path"]) / name for name in PACKAGE_FILES]
+        package_root = Path(source["path"])
+        files = [package_root / name for name in package_declaration_files(package_root)]
         files.append(Path(source["input_snapshot_manifest"]))
         lock = Path(source["catalog_lock"])
         current = lock / "CURRENT"

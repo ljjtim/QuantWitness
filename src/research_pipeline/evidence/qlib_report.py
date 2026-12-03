@@ -18,9 +18,9 @@ _COLUMNS = {"instrument": "entity_id", "datetime": "observation_session", "score
 
 def load_report_request(path: str | Path) -> dict:
     """JSON 和 YAML 使用同一声明合同。"""
-    import yaml
+    from research_pipeline.platform.canonical import load_yaml_text
 
-    value = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    value = load_yaml_text(Path(path).read_text(encoding="utf-8"))
     return validate_report_request(value)
 
 

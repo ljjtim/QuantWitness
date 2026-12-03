@@ -10,7 +10,7 @@ from research_pipeline.domain.minute_rule_snapshots import (
 from research_pipeline.domain.minute_scope_input import write_minute_scope_input
 from research_pipeline.domain.session_calendar import PROJECT_SESSION_BUNDLE_VERSION, PROJECT_SESSION_POLICY_VERSION
 from research_pipeline.platform import typed_canonical_hash
-from research_pipeline.runtime.lean_strategy_inputs import frozen_rule_files
+from research_pipeline.runtime.lean.inputs import frozen_rule_files
 from types import SimpleNamespace
 
 

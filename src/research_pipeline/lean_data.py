@@ -7,7 +7,7 @@ from dataclasses import replace
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
-from research_pipeline.platform.lean_python_lifetime import _open_readers, register_pit_shutdown
+from research_pipeline.platform.lean_runtime import _open_readers, register_pit_shutdown
 
 
 def _field_value(value):
@@ -77,6 +77,15 @@ def _source_cutoff(now, rule, sessions):
 
 
 _PIT_BLOCK_DAYS = 28
+
+
+def _pit_block_days(block_limit: int) -> int:
+    """按可用块缓存内存自适应扩大只读块跨度，减少大表重复扫库。"""
+    if block_limit >= 1024**3:
+        return 120
+    if block_limit >= 256 * 1024**2:
+        return 60
+    return _PIT_BLOCK_DAYS
 
 
 class ReadOnlyPIT:
@@ -231,13 +240,14 @@ class ReadOnlyPIT:
                 last = min(last, bound)
         counters = self._statistics[binding_id]
         result = None
-        if date_block and first <= last and (last - first).days < _PIT_BLOCK_DAYS and self._block_limit:
+        block_days = _pit_block_days(self._block_limit)
+        if date_block and first <= last and (last - first).days < block_days and self._block_limit:
             block = self._blocks.get(binding_id)
             if block is not None and block[0] <= first <= last <= block[1]:
                 self._blocks.move_to_end(binding_id)
                 counters["block_hits"] += 1
             else:
-                block_last = first + timedelta(days=min(_PIT_BLOCK_DAYS - 1, (scope.end - first).days))
+                block_last = first + timedelta(days=min(block_days - 1, (scope.end - first).days))
                 block_plan = plan
                 if temporal.requires_consumer_binding:
                     # 这里只读取单一日期可见时钟。SQL 提前加载，真实时钟仍在 Arrow 交付边界裁剪。

@@ -12,7 +12,7 @@ from typing import Mapping
 import yaml
 
 from .models import ResearchPackageError
-from .store import PACKAGE_FILES, load_research_package
+from .store import load_research_package, package_declaration_files, package_document_updates, read_package_documents
 
 
 VARIANT_SET_VERSION = "research-package-variant-set-v1"
@@ -28,7 +28,8 @@ def expand_research_package_variants(
     """展开完整包；任一变体无效时不发布任何输出。"""
 
     base_path = Path(base_root).resolve(strict=True)
-    base = load_research_package(base_path)
+    documents = read_package_documents(base_path)
+    base = load_research_package(base_path, documents=documents)
     payload = _load_manifest(manifest_path)
     if payload["base_package_hash"] != base.package_hash:
         raise ResearchPackageError("变体清单 base_package_hash 与基包不一致")
@@ -57,7 +58,7 @@ def expand_research_package_variants(
                     seen_graph_ids=seen_graph_ids,
                 )
                 destination = staging / variant["package_slug"]
-                _materialize_variant(base_path, destination, variant, minute_scope_inputs=base.minute_scope_inputs)
+                _materialize_variant(base_path, destination, variant, documents, minute_scope_inputs=base.minute_scope_inputs)
                 materialized = load_research_package(destination)
                 generated.append(
                     {
@@ -86,8 +87,10 @@ def expand_research_package_variants(
 
 
 def _load_manifest(path: str | Path) -> dict[str, object]:
+    from research_pipeline.platform.canonical import load_yaml_text
+
     try:
-        payload = yaml.safe_load(Path(path).resolve(strict=True).read_text(encoding="utf-8"))
+        payload = load_yaml_text(Path(path).resolve(strict=True).read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ResearchPackageError("变体清单无法读取") from exc
     expected = {"contract_version", "base_package_hash", "variants"}
@@ -167,10 +170,11 @@ def _materialize_variant(
     base_root: Path,
     destination: Path,
     variant: Mapping[str, object],
+    documents,
     *, minute_scope_inputs=None,
 ) -> None:
     destination.mkdir()
-    for relative in PACKAGE_FILES:
+    for relative in package_declaration_files(base_root):
         source = base_root / relative
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -182,7 +186,7 @@ def _materialize_variant(
     readme = base_root / "README.md"
     if readme.is_file():
         shutil.copyfile(readme, destination / "README.md")
-    package_payload = _read_yaml(destination / "package.yaml")
+    package_payload = deepcopy(documents.raw_declaration("package.yaml"))
     package_payload.update(
         {
             "package_slug": variant["package_slug"],
@@ -190,8 +194,7 @@ def _materialize_variant(
             "package_version": variant["package_version"],
         }
     )
-    spec_path = destination / "spec" / "research.yaml"
-    spec_payload = _read_yaml(spec_path)
+    spec_payload = deepcopy(documents.raw_declaration("spec/research.yaml"))
     graph = spec_payload.get("graph")
     if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list):
         raise ResearchPackageError("基包 spec.graph schema 无效")
@@ -215,8 +218,10 @@ def _materialize_variant(
         if not _compatible_value_type(original, incoming):
             raise ResearchPackageError(f"覆盖参数类型不一致: {node_id}/{parameter_name}")
         parameters[parameter_name] = deepcopy(incoming)
-    _write_yaml(destination / "package.yaml", package_payload)
-    _write_yaml(spec_path, spec_payload)
+    for relative, payload in package_document_updates(
+        base_root, {"package.yaml": package_payload, "spec/research.yaml": spec_payload}, documents=documents,
+    ).items():
+        _write_yaml(destination / relative, payload)
 
 
 def _compatible_value_type(original: object, incoming: object) -> bool:
@@ -229,18 +234,10 @@ def _compatible_value_type(original: object, incoming: object) -> bool:
     return type(incoming) is type(original)
 
 
-def _read_yaml(path: Path) -> dict[str, object]:
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ResearchPackageError(f"{path.name} 顶层必须是映射")
-    return payload
-
-
 def _write_yaml(path: Path, payload: Mapping[str, object]) -> None:
-    path.write_text(
-        yaml.safe_dump(dict(payload), allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
+    from research_pipeline.platform.canonical import dump_yaml_text
+
+    path.write_text(dump_yaml_text(dict(payload)), encoding="utf-8")
 
 
 __all__ = ["VARIANT_SET_VERSION", "expand_research_package_variants"]

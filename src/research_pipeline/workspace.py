@@ -7,6 +7,7 @@ ResearchPackage。数据库路径只作为显式的机器绑定记录，交给�
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -19,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from .application.runtime_options import RuntimeOptions
 from .data_plane.path_policy import PathRolePolicy
 from .packages import initialize_research_package
 from .platform.file_lock import ProcessFileLock
@@ -42,13 +44,6 @@ MANAGED_GITIGNORE_LINES = (
     "**/__pycache__/",
     "**/.ipynb_checkpoints/",
 )
-PACKAGE_FILES = {
-    "package.yaml",
-    "sources/sources.yaml",
-    "localization.yaml",
-    "spec/research.yaml",
-    "README.md",
-}
 FORBIDDEN_PACKAGE_SUFFIXES = {
     ".py", ".pyc", ".sql", ".duckdb", ".db", ".sh", ".ps1", ".bat", ".ipynb"
 }
@@ -98,27 +93,34 @@ def initialize_workspace(
     allow_existing: bool = False,
     from_package: str | Path | None = None,
     parameters: dict[str, Any] | None = None,
+    single_file: bool = False,
 ) -> WorkspaceConfig:
     """在仓库外初始化工作区，不触碰数据库或数据文件。"""
 
     if parameters and from_package is None:
         raise WorkspaceError("参数变体必须提供完整的 from_package 模板")
+    if single_file and from_package is not None:
+        raise WorkspaceError("--single-file 不能与 --from-package 同时使用；复制研究包默认沿用原布局")
     target = Path(root).expanduser().absolute()
     source_package = None
     if from_package is not None:
-        from .packages.store import load_research_package, validate_research_package_layout
+        from .packages.store import (
+            load_research_package, package_declaration_files, package_document_updates, read_package_documents,
+            validate_research_package_layout,
+        )
 
         if target.exists():
             raise WorkspaceError("复制研究包时工作区目标必须不存在")
         source_package = Path(from_package).resolve()
         if target.resolve().is_relative_to(source_package):
             raise WorkspaceError("工作区目标不能位于来源研究包内")
-        validate_research_package_layout(source_package)
-        source_declaration = load_research_package(source_package)
+        documents = read_package_documents(source_package)
+        validate_research_package_layout(source_package, documents=documents)
+        source_declaration = load_research_package(source_package, documents=documents)
         if parameters:
             from .packages.variants import _compatible_value_type
 
-            variant = yaml.safe_load((source_package / "spec/research.yaml").read_text(encoding="utf-8"))
+            variant = deepcopy(documents.raw_declaration("spec/research.yaml"))
             nodes = {node["node_id"]: node for node in variant["graph"]["nodes"]}
             for key, value in parameters.items():
                 node_id, separator, field = key.partition(".")
@@ -152,11 +154,9 @@ def initialize_workspace(
         ):
             (target / relative).mkdir(parents=True, exist_ok=False)
         if source_package is None:
-            initialize_research_package(package_root)
+            initialize_research_package(package_root, single_file=single_file)
         else:
-            from .packages.store import PACKAGE_FILES as DECLARATION_FILES
-
-            for relative in DECLARATION_FILES:
+            for relative in package_declaration_files(source_package):
                 destination = package_root / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source_package / relative, destination)
@@ -165,7 +165,10 @@ def initialize_workspace(
             for source in source_declaration.minute_scope_inputs.values():
                 copy_minute_scope_input(source, package_root)
         if parameters:
-            (package_root / "spec/research.yaml").write_text(_yaml_text(variant), encoding="utf-8")
+            for relative, payload in package_document_updates(
+                source_package, {"spec/research.yaml": variant}, documents=documents,
+            ).items():
+                (package_root / relative).write_text(_yaml_text(payload), encoding="utf-8")
             load_research_package(package_root)
         _write_text_exclusive(
             target / WORKSPACE_FILE,
@@ -197,8 +200,10 @@ def load_workspace(root: str | Path) -> WorkspaceConfig:
     if not target.is_dir():
         raise WorkspaceError("工作区根目录不存在")
     config_path = target / WORKSPACE_FILE
+    from .platform.canonical import load_yaml_text
+
     try:
-        payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        payload = load_yaml_text(config_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise WorkspaceError("无法读取工作区声明") from exc
     if not isinstance(payload, dict):
@@ -280,7 +285,10 @@ def allocate_execution(
 ) -> dict[str, Any]:
     """分配一次不可复用的 execution 目录，不运行主链。"""
 
-    config = load_workspace(root)
+    return _allocate_execution(load_workspace(root), clock=clock, root_seed=root_seed, label=label)
+
+
+def _allocate_execution(config: WorkspaceConfig, *, clock: str, root_seed: int, label: str | None):
     _validate_clock(clock)
     if not isinstance(root_seed, int):
         raise WorkspaceError("root_seed 必须是整数")
@@ -323,8 +331,7 @@ def inspect_workspace(root: str | Path, execution_id: str | None = None) -> dict
     config = load_workspace(root)
     index = _read_index(config.generated_root / "index.json", config.workspace_id)
     if execution_id is not None:
-        _, execution_root = _resolve_execution(config, index, execution_id)
-        allocation = _read_execution_declaration(execution_root, config.workspace_id)
+        _, execution_root, allocation = _resolve_execution(config, index, execution_id)
         completion = execution_root / "completion.json"
         if completion.is_file():
             allocation.update(_read_completion(completion, execution_id))
@@ -396,11 +403,26 @@ def run_workspace_execution(
 
     if "acceptance_proof" in options:
         raise WorkspaceError("不支持 acceptance-proof 参数")
-    config = load_workspace(root)
+    defaults = RuntimeOptions()
+    return _run_workspace_execution(
+        load_workspace(root), execution_id=execution_id, plan=plan, data_db=data_db,
+        clock=clock, root_seed=root_seed, handler=handler,
+        arguments={
+            "mode": defaults.mode, "workers": defaults.workers,
+            "source_db": [], "minute_data_root": defaults.minute_data_root, **options,
+        },
+    )
+
+
+def _run_workspace_execution(
+    config: WorkspaceConfig, *, execution_id: str, plan: str | Path, data_db: str | Path | None,
+    clock: str, root_seed: int, handler=None, arguments=None,
+    runtime_options: RuntimeOptions | None = None,
+) -> dict[str, Any]:
     _validate_clock(clock)
     index = _read_index(config.generated_root / "index.json", config.workspace_id)
-    item, execution_root = _resolve_execution(config, index, execution_id)
-    if item.get("clock") != clock or item.get("root_seed") != root_seed:
+    _, execution_root, allocation = _resolve_execution(config, index, execution_id)
+    if allocation["clock"] != clock or allocation["root_seed"] != root_seed:
         raise WorkspaceError("run 的 clock/root_seed 必须与 execution 声明完全一致")
     paths = {
         "artifact_root": execution_root / "artifacts",
@@ -416,14 +438,11 @@ def run_workspace_execution(
         "data_db": None if data_db is None else str(Path(data_db).resolve()),
         "clock": clock,
         "root_seed": root_seed,
-        "mode": options.pop("mode", "deterministic_serial"),
-        "workers": options.pop("workers", None),
-        "source_db": options.pop("source_db", []),
-        "minute_data_root": options.pop("minute_data_root", None),
         **{key: str(value) for key, value in paths.items()},
-        **options,
+        **(arguments or {}),
     }
-    result = handler(Namespace(**payload))
+    args = Namespace(**payload)
+    result = handler(args) if runtime_options is None else handler(args, runtime_options=runtime_options)
     if not isinstance(result, dict):
         raise WorkspaceError("run 服务必须返回对象")
     _record_completion(config, execution_id, result)
@@ -441,7 +460,7 @@ def resume_workspace_execution(
 
     config = load_workspace(root)
     index = _read_index(config.generated_root / "index.json", config.workspace_id)
-    _, execution_root = _resolve_execution(config, index, execution_id)
+    _, execution_root, _ = _resolve_execution(config, index, execution_id)
     run_root = execution_root / "run"
     invocation = run_root / "operator-dag-invocation.json"
     try:
@@ -475,7 +494,7 @@ def record_workspace_result_completion(
 
     config = load_workspace(root)
     index = _read_index(config.generated_root / "index.json", config.workspace_id)
-    _, execution_root = _resolve_execution(config, index, execution_id)
+    _, execution_root, _ = _resolve_execution(config, index, execution_id)
     bundle = ResultStore(execution_root / "results", create=False).inspect_directory(result_directory)
     if bundle.result_id != result_id:
         raise WorkspaceError("接续 Result 身份与原执行不一致")
@@ -500,7 +519,7 @@ def export_dashboard_manifest(root: str | Path) -> dict[str, Any]:
     entries = []
     for item in index["executions"]:
         entry_id = str(item["execution_id"])
-        _, execution_root = _resolve_execution(config, index, entry_id)
+        _, execution_root, _ = _resolve_execution(config, index, entry_id)
         result_store = execution_root / "results"
         if not item.get("result_id") or not result_store.is_dir():
             continue
@@ -565,7 +584,7 @@ def _resolve_execution(
     config: WorkspaceConfig,
     index: dict[str, Any],
     execution_id: str,
-) -> tuple[dict[str, Any], Path]:
+) -> tuple[dict[str, Any], Path, dict[str, Any]]:
     matches = [item for item in index["executions"] if item["execution_id"] == execution_id]
     if not matches:
         raise WorkspaceError("execution_id 不存在")
@@ -584,7 +603,7 @@ def _resolve_execution(
     allocation = _read_execution_declaration(execution_root, config.workspace_id)
     if allocation.get("execution_id") != execution_id:
         raise WorkspaceError("execution 声明身份不匹配")
-    return item, execution_root
+    return item, execution_root, allocation
 
 
 def _read_execution_declaration(execution_root: Path, workspace_id: str) -> dict[str, Any]:
@@ -620,7 +639,7 @@ def _record_completion(
 ) -> None:
     with _index_lock(config):
         index = _read_index(config.generated_root / "index.json", config.workspace_id)
-        item, execution_root = _resolve_execution(config, index, execution_id)
+        item, execution_root, _ = _resolve_execution(config, index, execution_id)
         completion_path = execution_root / "completion.json"
         completion = {"execution_id": item["execution_id"]}
         if completion_path.is_file():
@@ -691,8 +710,10 @@ def _load_local_database_path(root: Path) -> str | None:
     path = root / LOCAL_FILE
     if not path.exists():
         return None
+    from .platform.canonical import load_yaml_text
+
     try:
-        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+        payload = load_yaml_text(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise WorkspaceError("无法读取机器本地配置") from exc
     if not isinstance(payload, dict):
@@ -828,7 +849,9 @@ def _json_text(value: object) -> str:
 
 
 def _yaml_text(value: object) -> str:
-    return yaml.safe_dump(value, allow_unicode=True, sort_keys=False)
+    from .platform.canonical import dump_yaml_text
+
+    return dump_yaml_text(value)
 
 
 def _write_text_exclusive(path: Path, content: str) -> None:
@@ -860,11 +883,14 @@ __all__ = [
 
 def workspace_execution_context(root: str | Path, execution_id: str) -> dict[str, Any]:
     """从正式 execution 声明解析固定目录，不搜索其他运行。"""
-    config = load_workspace(root)
+    return _workspace_execution_context(load_workspace(root), execution_id)
+
+
+def _workspace_execution_context(config: WorkspaceConfig, execution_id: str) -> dict[str, Any]:
     index = _read_index(config.generated_root / "index.json", config.workspace_id)
-    _, execution_root = _resolve_execution(config, index, execution_id)
+    _, execution_root, allocation = _resolve_execution(config, index, execution_id)
     return {
-        **_read_execution_declaration(execution_root, config.workspace_id),
+        **allocation,
         "execution_root": str(execution_root),
     }
 

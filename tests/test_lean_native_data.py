@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from research_pipeline.runtime.lean_native_data import NativeDataBinding, NativeDailyBarReader
+from research_pipeline.runtime.lean.native_data import NativeDataBinding, NativeDailyBarReader
 
 
 def _row(day, *, symbol="000001.XSHE", value=1, execution_open=False):
@@ -35,7 +35,7 @@ def test_history_visibility_and_open_events():
 
 def test_native_utc_request_preserves_microsecond_visibility():
     from datetime import datetime, timezone
-    from research_pipeline.runtime.lean_native_data import _at
+    from research_pipeline.runtime.lean.native_data import _at
 
     assert _at("2021-10-07T16:00:00.000000Z") == datetime(2021, 10, 7, 16, tzinfo=timezone.utc)
     assert _at("2021-10-07T16:00:00.000001Z").microsecond == 1
@@ -47,7 +47,7 @@ def test_native_utc_request_preserves_microsecond_visibility():
 def test_native_batch_rows_preserves_arrow_values(as_table):
     from datetime import date
     import pyarrow as pa
-    from research_pipeline.runtime.lean_native_data import native_batch_rows
+    from research_pipeline.runtime.lean.native_data import native_batch_rows
 
     batch = pa.record_batch({
         "day": pa.array([date.min, date.max, date.min], type=pa.date32()),
@@ -82,7 +82,7 @@ def test_external_reader_can_reuse_a_row_dictionary():
 @pytest.mark.parametrize("zone", [None, "Asia/Shanghai", "America/New_York"])
 def test_timestamp_columns_preserve_precision_and_offset(unit, zone):
     import pyarrow as pa
-    from research_pipeline.runtime.lean_native_data import _native_column_values
+    from research_pipeline.runtime.lean.native_data import _native_column_values
 
     scale = {"s": 1, "ms": 1000, "us": 10**6, "ns": 10**9}[unit]
     # 纽约秋季回拨前后的两个 UTC 时刻，对应同一个本地钟面时间。
@@ -158,7 +158,7 @@ def test_pit_shutdown_closes_connection_when_algorithm_ends_early(monkeypatch):
 
     reader = lean_data.ReadOnlyPIT.__new__(lean_data.ReadOnlyPIT)
     reader._connection = Connection()
-    from research_pipeline.platform import lean_python_lifetime
+    from research_pipeline.platform import lean_runtime as lean_python_lifetime
     monkeypatch.setattr(lean_python_lifetime, "_release_duckdb_module", lambda: events.append("release"))
     lean_data._open_readers.add(reader)
     lean_python_lifetime._shutdown_readers()

@@ -18,7 +18,7 @@
 
 中国规则、公司行动和直接数据馈送将已准入策略接到LEAN原生订单与账户。产物类型为 `research.lean-simulation.v4`。一分钟执行模型为 `lean_next_completed_close_v1`，日线为 `lean_next_session_open_v1`。
 
-现货有界价格支持前收对称简写或显式参考类型及独立上下比例，发行价仅用于股票IPO阶段。上下限按整数报价单位四舍五入，参考价必须在实际消费时可见；公司行动仍要求前收参考。字段和示例见[现货价格规则](../../../docs/minute_market_rules.md#现货价格参考与独立上下比例)。
+现货有界价格支持前收对称简写或显式参考类型及独立上下比例，发行价仅用于股票IPO阶段。上下限按整数报价单位四舍五入，参考价必须在实际消费时可见；公司行动仍要求前收参考。字段和示例见[现货价格规则](../../../docs/minute-rules-and-operators.md#现货价格参考与独立上下比例)。
 
 桥接不连接数据库。干净安装使用[上级README](../README.md)说明的Python.NET关闭和Windows虚拟环境路径初始化兼容补丁。
 
@@ -90,7 +90,9 @@ ParquetDataFeed、NativeHistoryProvider、Universe及预热共用统一原生数
 | 股票、ETF日线 | 已可见日线决策后的原生Market开盘执行 |
 | 人民币期货 | Market、Limit、DAY、IOC；显式开平和交易日有效期；改单须先撤再下 |
 
-保护价、历史数量格点、T+1或ETF历史结算、现金及保证金、最低佣金、税费、容量和滑点由模型执行。ChinaOrderProperties支持ProtectionPrice与含费BudgetCny；NativeMarketLifecycle.QuantityForBudget按当前可见价和历史规则求量，AccountView提供只读金融账户。
+保护价、历史数量格点、T+1或ETF历史结算、现金及保证金、最低佣金、税费、容量和滑点由模型执行。`ChinaOrderProperties` 支持 `ProtectionPrice` 和含费 `BudgetCny`。`NativeMarketLifecycle.QuantityForBudget` 按当前可见价和历史规则求量，`MarketProtectionPrice` 按历史规则求保护限价，`AccountView` 提供只读账户。用法见[执行合同](../../../docs/lean-spot-and-futures.md#结果与金融计算)。
+
+已部分成交的现货金额买单余款不足最小申报量时，引擎在时间步末处理正常撤单。订单表和跟踪日志共用结案消息；DAY 到期撤单保留最后一次有效撮合拦截原因。
 
 现货 `AccountView` 从 LEAN 的当前非零持仓和开放委托生成持仓、可卖量和可用现金。空委托、空未结权益的账户在持仓数量、可卖量、退市事实及现金相同时复用当日视图，报告记录命中次数。未结登记、应收和锁定股份独立跟随公司行动账簿，卖光原股后仍按实际权益阶段交付。
 
@@ -110,7 +112,7 @@ NativeResultRecorder记录真实原生请求与响应。LeanStrategyHost负责�
 
 订单请求追踪在 LEAN 更新响应时记录。预交易拒绝、终态后改单和撤单、无效订单号和重复撤单均保留真实响应。同一请求的处理状态或响应变化各记一行。常规运行在交易日执行窗口结束及引擎退出时刷新追踪文件，严格审计逐行刷新。
 
-账户终态、algorithm-state、runtime-lock、strategy-input、引擎完成摘要以及原生结果、Chart、ObjectStore、算法源码和配置进入正式Result。algorithm-state为算法身份和终态元数据，不是另一套策略JSON状态。详见[原生结果](../../../docs/lean-native-results.md)。
+账户终态、algorithm-state、runtime-lock、strategy-input、引擎完成摘要以及原生结果、Chart、ObjectStore、算法源码和配置进入正式Result。algorithm-state为算法身份和终态元数据，不是另一套策略JSON状态。详见[原生结果](../../../docs/lean-spot-and-futures.md#lean-native-results)。
 
 旧项目entry回调和逐事件JSON状态不提供兼容入口。历史Result及实际依赖只读保留，旧安装、计划、checkpoint不跨新合同恢复。失败LEAN节点从冻结输入整体重跑。
 

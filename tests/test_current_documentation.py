@@ -26,6 +26,10 @@ def test_current_documentation_passes_repository_audit() -> None:
     assert result["status"] == "pass", result["errors"]
     assert result["database_accessed"] is False
     assert set(result["current_docs"]) == set(REQUIRED_DOCS)
+    handbook_names = {path.name for path in (PACKAGE_ROOT / "docs").glob("*.md")}
+    assert len(handbook_names) == 10
+    assert handbook_names == REQUIRED_DOCS
+    assert all(re.fullmatch(r"[a-z]+(?:-[a-z]+)*\.md", name) for name in handbook_names)
 
 
 def test_documentation_audit_allows_unindexed_history_but_rejects_current_link(

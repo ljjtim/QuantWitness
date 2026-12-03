@@ -1,0 +1,7 @@
+{
+  "contract_version": "minute-cli-contract-v1",
+  "run": {
+    "modes": ["deterministic_serial", "bounded_parallel", "partitioned_batch"],
+    "identity_fields": ["mode", "workers", "root_seed", "clock"]
+  }
+}

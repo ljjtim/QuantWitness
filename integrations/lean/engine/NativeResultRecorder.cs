@@ -37,12 +37,14 @@ public sealed class NativeResultRecorder
         OrderRequest.ResponseChanged += OnRequestResponse;
     }
 
-    public void OnOrderEvent(OrderEvent orderEvent)
+    public void OnOrderEvent(OrderEvent orderEvent) => OnOrderEvent(orderEvent, _host.FormatSpotOrderMessage(orderEvent));
+
+    internal void OnOrderEvent(OrderEvent orderEvent, string message)
     {
         Record("order_event", new { order_id = orderEvent.OrderId, event_id = orderEvent.Id,
             status = orderEvent.Status.ToString(), quantity = orderEvent.FillQuantity,
             price = orderEvent.FillPrice, fee = orderEvent.OrderFee.Value.Amount,
-            fee_currency = orderEvent.OrderFee.Value.Currency, message = orderEvent.Message });
+            fee_currency = orderEvent.OrderFee.Value.Currency, message });
     }
 
     public void AfterTimeStep(bool sessionClosed)

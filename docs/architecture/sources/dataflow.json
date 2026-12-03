@@ -63,7 +63,7 @@
       "w": 240,
       "h": 90,
       "kind": "core",
-      "detail": "Qlib 执行日频模型；LEAN 执行股票与 ETF 日线和一分钟策略。PIT、标签、holdout、资金和交易规则在实际读取及状态转换处约束。",
+      "detail": "Qlib 执行日频模型；LEAN 执行股票、ETF 与人民币期货日线和一分钟策略。PIT、标签、holdout、资金和交易规则在实际读取及状态转换处约束。",
       "source": "src/research_pipeline/runtime/adapters/model.py"
     },
     {
@@ -92,15 +92,15 @@
     },
     {
       "id": "projection",
-      "label": "分析与报告投影",
-      "sub": "显式窗口 · 单位 · 费用",
+      "label": "报告投影与图表",
+      "sub": "Qlib 报告 · LEAN 诊断",
       "x": 440,
       "y": 515,
       "w": 240,
       "h": 90,
       "kind": "check",
-      "detail": "分析生成独立 AnalysisResult；报告呈现正式结果。claim_level 和 limitations 是声明事实，分析不会提高结论级别。",
-      "source": "src/research_pipeline/evidence/result_analysis.py"
+      "detail": "按请求读取正式表并生成模型、组合或 LEAN 执行诊断报告。claim_level 和 limitations 是声明事实，报告不会修改 Result 或提高结论级别。",
+      "source": "src/research_pipeline/evidence/lean_report.py"
     },
     {
       "id": "report",

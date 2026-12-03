@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from functools import partial
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime
 import json
 import re
@@ -575,7 +575,7 @@ class ResultBundle:
     support_files: tuple[ResultSupportFile, ...] = ()
     metric_definitions: tuple[MetricDefinition, ...] = ()
     research_cost_assumption: Mapping[str, object] | None = None
-    control_files: Mapping[str, str] = MappingProxyType({})
+    control_files: Mapping[str, str] = dataclass_field(default_factory=lambda: MappingProxyType({}))
     status: str = "finalized"
     contract_version: str = RESULT_BUNDLE_VERSION
 

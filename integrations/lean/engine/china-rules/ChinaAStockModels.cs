@@ -198,6 +198,7 @@ public sealed partial class ChinaAStockModels
             fill.Status = order.Status;
             fill.OrderFee = OrderFee.Zero;
             fill.Message = "退市生效后不能交易";
+            _lastBlockReason[order.Id] = fill.Message;
             return fill;
         }
         var bar = security.Cache.GetData<TradeBar>();
@@ -227,7 +228,8 @@ public sealed partial class ChinaAStockModels
         var validationReason = Validate(security, order, utc);
         var reason = validationReason;
         // 订单只能使用提交或修改之后开始的分钟，不能回填已完成分钟成交。
-        if (order.Time > start || (order.LastUpdateTime.HasValue && order.LastUpdateTime.Value > start))
+        var waitingForBar = order.Time > start || order.LastUpdateTime > start;
+        if (waitingForBar)
             reason = "订单提交或修改晚于该分钟开始，等待下一完整分钟";
         if (!dailyOpen && _book.SuspendedDuring(_instrumentId(security.Symbol), start, end)) reason = "分钟跨过停牌区间";
         if (!dailyOpen && bar.Volume <= 0) reason = "当前已完成分钟没有成交量";
@@ -257,6 +259,7 @@ public sealed partial class ChinaAStockModels
             fill.OrderFee = OrderFee.Zero;
             fill.Message = reason;
             _executionStatus[order.Id] = reason;
+            if (!waitingForBar) _lastBlockReason[order.Id] = reason;
             return fill;
         }
         var quantity = ExecutionQuantity(security, order, fill.FillPrice, bar, utc);
