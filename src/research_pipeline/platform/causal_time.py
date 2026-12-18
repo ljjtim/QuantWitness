@@ -29,14 +29,18 @@ CORE_LABEL_TIME_COLUMNS = (
 )
 
 
+def daily_time_keys(is_feature: bool):
+    return ("entity_id", "observation_session",
+            *(("window_sessions", "feature_id") if is_feature else ("horizon_sessions",)))
+
+
 def causal_time_key_columns(column_names, *, is_feature: bool) -> tuple[str, ...]:
     """正式 Feature/Label 生产表与独立复核共用的完整稳定键。"""
     columns = set(column_names)
     candidates = (("date", "code"),) if is_feature else (("observation_at", "code"),)
     common = (
         ("instrument", "bar_end"),
-        ("entity_id", "observation_session",
-         *(("window_sessions", "feature_id") if is_feature else ("horizon_sessions",))),
+        daily_time_keys(is_feature),
         ("event_id",) if is_feature else ("event_id", "relative_session"),
     )
     for candidate in (*candidates, *common):
@@ -148,6 +152,24 @@ def validate_label_time_facts(frame: pd.DataFrame) -> None:
         raise CausalTimeContractError("Label 可见时间不能早于实际末观测")
 
 
+def validate_batch_time_facts(common, *, is_feature):
+    """同一冻结键批共用时间标量，广播前只核验一次。"""
+    columns = CORE_FEATURE_TIME_COLUMNS[:3] if is_feature else CORE_LABEL_TIME_COLUMNS
+    times = [_aware_utc(common[name], name) for name in columns]
+    if is_feature:
+        decision, observed, available = times
+        if observed > decision or available > decision:
+            raise CausalTimeContractError("Feature 源观测或可见时间晚于决策时间")
+        sources = common["source_partition_ids"]
+        if (not sources or any(not isinstance(x, str) or not x for x in sources)
+                or sources != sorted(set(sources))):
+            raise CausalTimeContractError("source_partition_ids 必须是非空唯一字符串序列")
+    else:
+        decision, first, last, available = times
+        if first <= decision or last < first or available < last:
+            raise CausalTimeContractError("Label 实际观测与可见时间未按合同排序")
+
+
 def attach_core_time_facts_arrow(values, facts, *, key_columns, is_feature: bool):
     """按稳定键附加核心时间列，保留项目值、列类型与原始行序。"""
     import pyarrow as pa
@@ -172,7 +194,7 @@ def attach_core_time_facts_arrow(values, facts, *, key_columns, is_feature: bool
         if pa.types.is_floating(value_type) and pa.types.is_floating(fact_type):
             value_type = pa.float64()
         elif value_type != fact_type and not (
-            value_string and fact_string
+            value_string and (fact_string or pa.types.is_date(fact_type))
             or pa.types.is_integer(value_type) and pa.types.is_integer(fact_type)
             or pa.types.is_date(value_type) and (pa.types.is_date(fact_type) or fact_string)
             or pa.types.is_timestamp(value_type) and pa.types.is_timestamp(fact_type)
@@ -187,8 +209,24 @@ def attach_core_time_facts_arrow(values, facts, *, key_columns, is_feature: bool
             )
         ):
             raise CausalTimeContractError("项目因果行键不能包含空值")
-        left_keys.append(left)
-        right_keys.append(right)
+        if pa.types.is_struct(value_type):
+            expected = pa.struct([("str", pa.string()), ("int", pa.int64()),
+                                  ("float", pa.float64()), ("bool", pa.bool_())])
+            if value_type != expected:
+                raise CausalTimeContractError("项目因果混合标量键类型无效")
+            for array, columns_out in ((left, left_keys), (right, right_keys)):
+                fields = array.flatten()
+                counts = pc.cast(pc.is_valid(fields[0]), pa.int8())
+                for child in fields[1:]:
+                    counts = pc.add(counts, pc.cast(pc.is_valid(child), pa.int8()))
+                if pc.any(pc.not_equal(counts, 1)).as_py() or pc.any(pc.is_nan(fields[2])).as_py():
+                    raise CausalTimeContractError("项目因果混合标量键必须恰有一个值")
+                columns_out.extend(fields)
+        else:
+            left_keys.append(left)
+            right_keys.append(right)
+
+    keys = tuple(str(i) for i in range(len(left_keys)))
 
     left_table = pa.Table.from_arrays(left_keys, names=keys)
     right_table = pa.Table.from_arrays(right_keys, names=keys)
@@ -201,7 +239,10 @@ def attach_core_time_facts_arrow(values, facts, *, key_columns, is_feature: bool
     adjacent_equal = None
     for key in keys:
         column = ordered[key]
-        same = pc.equal(column.slice(0, len(column) - 1), column.slice(1))
+        first, second = column.slice(0, len(column) - 1), column.slice(1)
+        same = pc.equal(first, second)
+        if same.null_count:
+            same = pc.or_(pc.fill_null(same, False), pc.and_(pc.is_null(first), pc.is_null(second)))
         adjacent_equal = same if adjacent_equal is None else pc.and_(adjacent_equal, same)
     if pc.any(adjacent_equal).as_py():
         raise CausalTimeContractError("项目因果行键必须唯一")

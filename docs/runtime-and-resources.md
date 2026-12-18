@@ -66,7 +66,7 @@ Windows 可能暂时拒绝同盘目录发布，或发生共享冲突。项目算
 
 验收前中断或被拒绝时，暂存内容不能恢复为成功。发布后尚未记录成功事件的中断，仍可按正式身份复验后接续。
 
-当前checkpoint合同为`research-runtime-checkpoint-v4`，发布前完成资源验收和正式交接。恢复、跨运行复用及rerun导入只接受当前合同。输入、实现或配置变化后重新准入。已消费的holdout资格不会因新运行恢复。
+当前计划合同为`research-cli-operator-graph-plan-v11`，缓存兼容身份为`research-cache-compatibility-v2`，checkpoint合同为`research-runtime-checkpoint-v5`，发布前完成资源验收和正式交接。恢复、跨运行复用及rerun导入只接受当前合同。输入、实现或配置变化后重新准入。已消费的holdout资格不会因新运行恢复。
 
 分钟并行任务按 worker 数分配节点临时空间，实际验收还受对应租约额度约束。在途任务不超过 worker 数。发现失败后停止补交、取消未开始任务，等待运行项退出并保留成功 checkpoint，见[分钟分区预算与调度](#minute-resource-budget)。已发布 Result 的 Workspace 接续从正式结果补齐完成索引，见[执行接续](getting-started.md#workspace-continuation)。
 
@@ -377,7 +377,7 @@ Runtime succeeded 表示计算完成。ResultAssembler 按 ResultSpec 选择已�
 
 #### 因果事实列式传输
 
-Worker的核心时间事实使用`causal-facts-v1`描述：逐行标量写入attempt内Parquet，相同`source_partition_ids`列表只存一份，各行保存列表编号。JSON只承载路径、行数、键列、lineage和共享来源清单。Supervisor按唯一行键用 Arrow 附加时间列，保留项目值的原始行序、精度和字段元数据。时间列以 UTC 纳秒保存，Feature 继续检查来源观测和可见时间，Label 继续检查未来观测及成熟顺序。
+Worker 核心按冻结键批收集实际交付轨迹。共用时点先按标量检查一次，再将时间与键直接构造成 Arrow 表。每批使用 `causal-facts-v2` 交接，Parquet 保存有类型的键、时间和来源引用，JSON 仅描述相对路径、行数、键列、lineage 和共享来源清单。Feature 同批共用一份有序、唯一且非空的来源列表。接收端直接恢复 Arrow 表，按唯一复合键核对全量闭合并按项目原行序挂载，保留日期类型、纳秒和字段元数据。Feature 复验可见性，Label 复验未来观测和成熟顺序，carry 状态还要复验继承来源和允许窗口。
 
 非分钟Parquet按观测列的行组最小／最大月份跳过确定不相交的数据。缺少统计、存在空时间或非日期时间列时保留原读取。原始来源身份仍完整核验，实际交付仍受冻结月份、窗口和可见时间约束。
 

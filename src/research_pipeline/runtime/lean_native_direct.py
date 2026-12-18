@@ -11,7 +11,7 @@ from research_pipeline.data_plane.verification_lifecycle import (
     activate_artifact_verification,
 )
 
-from .lean.native_data import _at, _binding, _binding_lock, _verification
+from .lean.native_data import _at, _binding, _binding_lock, _launcher_verification
 from .lean.native_data import direct_source as direct_source
 
 _ZONE = ZoneInfo("Asia/Shanghai")
@@ -117,11 +117,9 @@ class _Cursor:
 
 
 def open_cursor(path, binding_id, code, start_at, end_at, consumer_time, purpose, symbol, universe):
-    from research_pipeline.platform.lean_runtime import register_pit_shutdown
-
-    register_pit_shutdown()
     # History 与订阅可同时发起首次请求；每个绑定的目标索引只构建一次。
     with _binding_lock:
+        verification = _launcher_verification(str(Path(path).parent))
         binding = _binding(path, binding_id)
-    return _Cursor(binding, dict(symbol=code, start_at=start_at, end_at=end_at,
-                                                   consumer_time=consumer_time, purpose=purpose), symbol, universe, _verification(str(Path(path).parent)))
+    request = dict(symbol=code, start_at=start_at, end_at=end_at, consumer_time=consumer_time, purpose=purpose)
+    return _Cursor(binding, request, symbol, universe, verification)

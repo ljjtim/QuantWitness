@@ -23,6 +23,7 @@ from research_pipeline.data_plane.admitted_plan_codec import (
     admitted_plan_from_dict,
     validate_pit_binding,
 )
+from research_pipeline.data_plane.direct_sources import DirectReadSession
 from research_pipeline.data_plane.stream import current_read_timing
 from research_pipeline.data_plane.verification_lifecycle import (
     RunScopedArtifactVerification,
@@ -888,9 +889,36 @@ def _manifest(path):
             for info in json.loads(Path(path).read_text(encoding="utf-8"))["bindings"]}
 
 
+class _DailyVerification(RunScopedArtifactVerification):
+    """同一次 Launcher 的行情、订阅与 History 共用只读实例。"""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.direct_reads = None
+
+    def close(self):
+        from research_pipeline.platform.lean_runtime import _open_readers
+
+        _open_readers.discard(self)
+        if self.direct_reads is not None:
+            self.direct_reads.close()
+            self.direct_reads = None
+
+
 @lru_cache(maxsize=8)
 def _verification(root):
-    return RunScopedArtifactVerification(root)
+    return _DailyVerification(root)
+
+
+def _launcher_verification(root):
+    from research_pipeline.platform.lean_runtime import _open_readers, register_pit_shutdown
+
+    register_pit_shutdown()
+    session = _verification(root)
+    if session.direct_reads is None:
+        session.direct_reads = DirectReadSession()
+    _open_readers.add(session)
+    return session
 
 
 @lru_cache(maxsize=128)

@@ -1,4 +1,5 @@
 """开发研究不读取最终样本，不接受test/holdout评价。"""
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -27,6 +28,7 @@ def _inputs(tmp_path):
     path = next((tmp_path / "labels" / "labels").glob("*.parquet"))
     table = pq.read_table(path)
     pq.write_table(table, path, row_group_size=1)
+    _seal_fixture(path)
     return dict(holdout_start=days[60].isoformat(), horizon_sessions=1, target_field="forward_return",
         calendar_sessions=[day.date().isoformat() for day in days], train_sessions=20,
         validation_sessions=8, test_sessions=8, step_sessions=8, embargo_sessions=1, expanding=True)
@@ -51,9 +53,30 @@ def test_development_split_does_not_scan_holdout_index(tmp_path, monkeypatch):
     assert pq.read_table(tmp_path/"split"/"holdout_index").schema.field("sample_id").type is not None
 
 
-def test_final_split_retains_holdout_index_by_default(tmp_path):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_final_split_retains_holdout_index_by_default(tmp_path, monkeypatch, explicit):
+    from test_model_prediction_index import index_for
+
     parameters = _inputs(tmp_path)
+    root = None
+    if explicit:
+        root = tmp_path / "index"
+        features = pq.read_table(tmp_path / "features" / "features").to_pandas()
+        execution._write_artifact(root, {"prediction_index": index_for(features)},
+                                  status="ok", extra={"semantics_hash": "semantics"})
+    projections = []
+    original = execution._load_label_slice
+
+    def watch(*args, **kwargs):
+        if "holdout" in kwargs["label"]:
+            projections.append(set(kwargs["columns"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(execution, "_load_label_slice", watch)
     result = execution.execute_model_split_artifact(feature_root=tmp_path/"features", label_root=tmp_path/"labels",
-        parameters=parameters, output_root=tmp_path/"split", fixed_clock="2025-01-01T00:00:00Z", max_memory_bytes=64*1024**2)
+        parameters=parameters, prediction_index_root=root, output_root=tmp_path/"split",
+        fixed_clock="2025-01-01T00:00:00Z", max_memory_bytes=64*1024**2)
+    assert projections == [{"entity_id", "observation_session", "decision_time", "label_end_time",
+                            "available_time", "horizon_sessions"}]
     assert result["row_counts"]["holdout_index"] == 10
-    assert result["holdout_end"] is not None
+    assert result["holdout_end"] == parameters["calendar_sessions"][70]

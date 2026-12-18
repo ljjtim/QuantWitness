@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -110,6 +111,7 @@ def test_shared_context_preserves_feature_and_label_rejections(tmp_path, change,
         runtime._write_artifact(tmp_path / name, {name: frame}, status="ok", extra={"semantics_hash": "3" * 64})
         if name == "labels":
             frame.to_parquet(tmp_path / name / name / "part-00000.parquet", index=False, row_group_size=1)
+            _seal_fixture(tmp_path / name / name / "part-00000.parquet")
     with pytest.raises(ModelMainlineError, match=reason):
         execute(tmp_path, parameters, "split")
 

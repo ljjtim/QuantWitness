@@ -123,7 +123,7 @@ def test_archive_cli_runs_real_observation_and_reports_result(tmp_path, monkeypa
     assert Path(report["output"]).is_file()
     assert "verification_status" not in report
     frozen = json.loads((tmp_path / "plan/research-plan.json").read_text(encoding="utf-8"))
-    assert frozen["contract_version"] == "research-cli-operator-graph-plan-v10"
+    assert frozen["contract_version"] == "research-cli-operator-graph-plan-v11"
     assert frozen["input_snapshot_manifest"]["requests"]["input"]["original_plan"]
     research_run._validate_frozen_input_source(run, frozen)
     source_file = next((tmp_path / "fixture/inputs").rglob("*.parquet"))

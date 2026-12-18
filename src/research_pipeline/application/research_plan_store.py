@@ -54,7 +54,7 @@ from research_pipeline.extensions import (
 PLAN_MANIFEST = "research-plan.json"
 QUERY_DIRECTORY = "queries"
 DAG_PLAN = "dag.json"
-OPERATOR_GRAPH_PLAN_VERSION = "research-cli-operator-graph-plan-v10"
+OPERATOR_GRAPH_PLAN_VERSION = "research-cli-operator-graph-plan-v11"
 OPERATOR_GRAPH_PLAN = "operator-graph-plan.json"
 PROJECT_BUNDLE_DIRECTORY = "extensions"
 

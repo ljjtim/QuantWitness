@@ -173,12 +173,14 @@ def _external_result(
 def _factor_external_result(context: OperatorRuntimeContext, executor, **kwargs):
     staging = context.external_store.prepare()
     try:
-        payload = executor(output_root=staging, **kwargs)
-        commit = context.external_store.commit(
-            staging,
-            artifact_name=context.node.output_types[0][0],
-            artifact_type=context.node.output_types[0][1],
-        )
+        from ..external_artifact import core_parquet_handoff
+        with core_parquet_handoff(staging):
+            payload = executor(output_root=staging, **kwargs)
+            commit = context.external_store.commit(
+                staging,
+                artifact_name=context.node.output_types[0][0],
+                artifact_type=context.node.output_types[0][1],
+            )
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise

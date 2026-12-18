@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from dataclasses import replace
 from contextlib import nullcontext
 
@@ -9,13 +10,13 @@ from collections.abc import Sequence
 from pathlib import Path
 import shutil
 
-import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from research_pipeline.data_plane import ArtifactResolver, DatasetArtifactRef, PartitionedDatasetRef
 from research_pipeline.data_plane.minute_scan import build_minute_partitioned_dataset
 from research_pipeline.platform import canonical_json, typed_canonical_hash
+from research_pipeline.platform.causal_time import daily_time_keys
 from research_pipeline.platform.project_causal_contract import parse_causal_plan
 from .causal_worker_session import CausalWorkerSession
 from .contracts import ArtifactRef
@@ -27,6 +28,7 @@ from .project_output import ProjectOutputRoot
 from research_pipeline.extensions.project_bundle import _freeze_payload
 
 
+@timed("dispatch")
 def execute_project_causal_node(service, *, node_context, run_id, attempt_id, environment, progress=None):
     parameters = service.project_parameters_by_node[node_context.node.node_id]
     if parameters.get("worker_lifecycle") == "stateless_session":
@@ -94,7 +96,7 @@ def execute_project_causal_node(service, *, node_context, run_id, attempt_id, en
                 raise RuntimeIntegrityError("项目输出缺少核心键批事实")
             # 核心在提交前再次验证状态来源与本次允许窗口。
             checked = CausalReadTrace(plan, item, facts["lineage"], source_partition_identities=identities) if plan.state_scope == "carry" else None
-            core_facts = pa.Table.from_pylist(facts["records"])
+            core_facts = facts["table"]
             batch_commits = []
             for output in result.outputs:
                 parquet = pq.ParquetFile(output.path)
@@ -122,7 +124,8 @@ def execute_project_causal_node(service, *, node_context, run_id, attempt_id, en
             state = result.state
             inherited = tuple(facts["lineage"]) if state is not None else ()
             if checked is not None:
-                checked.core_time_facts()
+                if not checked.core_time_facts().equals(core_facts):
+                    raise RuntimeIntegrityError("继承状态与核心时间事实不一致")
             # 工作副本删除前验收完整节点范围，正式提交与失败材料不在释放范围内。
             from research_pipeline.platform.process_resources import _project_sampling_scope
             from .resource_governor import ResourceUsageSampler, ResourceVector, _require_sampled_resources
@@ -154,11 +157,7 @@ def execute_project_causal_node(service, *, node_context, run_id, attempt_id, en
         staging = external.prepare()
         first = external.objects_root / commits[0].semantic_hash / next(iter(commits[0].files))
         schema = pq.ParquetFile(first).schema_arrow
-        daily_keys = (
-            {"entity_id", "observation_session", "window_sessions", "feature_id"}
-            if plan.kind == "feature" else
-            {"entity_id", "observation_session", "horizon_sessions"}
-        )
+        daily_keys = set(daily_time_keys(plan.kind == "feature"))
         is_daily_research = (
             getattr(environment, "semantics", None) is not None
             and set(plan.key_columns) == daily_keys
@@ -170,8 +169,10 @@ def execute_project_causal_node(service, *, node_context, run_id, attempt_id, en
             if "daily_schedule" in parameters["causal_plan"]:
                 reference = {"node_id": node_context.node.node_id,
                              "configuration_hash": node_context.node.configuration_hash}
-            _write_daily_causal_artifact(staging, commits, external, plan, environment, schedule_reference=reference)
-            final = external.commit(staging, artifact_name=port, artifact_type=commits[0].artifact_type)
+            from .external_artifact import core_parquet_handoff
+            with core_parquet_handoff(staging):
+                _write_daily_causal_artifact(staging, commits, external, plan, environment, schedule_reference=reference)
+                final = external.commit(staging, artifact_name=port, artifact_type=commits[0].artifact_type)
             values[port] = RuntimeNodeValue.external(final)
             continue
         if port == plan.output_port and any(source.daily_time is not None for source in plan.sources):
@@ -210,7 +211,7 @@ def _work_batch_count(plan, max_keys):
     pending = 0
     previous = None
     for item in plan.work_items:
-        window = (item.decision_time, item.window_start, item.window_end, item.source_partitions)
+        window = (item.decision_time, item.window_start, item.window_end, item.source_partitions, item.source_windows)
         if previous is not None and window != previous:
             total += (pending + max_keys - 1) // max_keys
             pending = 0
@@ -219,6 +220,7 @@ def _work_batch_count(plan, max_keys):
     return total + (pending + max_keys - 1) // max_keys
 
 
+@timed("artifact")
 def _write_daily_causal_artifact(staging, commits, external, plan, environment, *, schedule_reference=None):
     """沿用模型表元数据合同，并保留键批分区以隔离 holdout 的物理读取。"""
     from .walk_forward_model_execution import _write_partitioned_artifact
@@ -227,40 +229,22 @@ def _write_daily_causal_artifact(staging, commits, external, plan, environment, 
     if semantics is None:
         raise RuntimeIntegrityError("正式日频因果输出缺少冻结 ResearchSemantics")
     table_name = "features" if plan.kind == "feature" else "labels"
-    source_schemas = []
 
-    def frames():
+    def partitions():
         for commit in commits:
             external.verify(commit.semantic_hash)
             for relative in commit.files:
                 if relative.endswith(".parquet"):
-                    with pq.ParquetFile(external.objects_root / commit.semantic_hash / relative) as parquet:
-                        source_schemas.append(parquet.schema_arrow)
-                        frame = parquet.read().to_pandas()
-                    time_columns = (
-                        ("observation_time", "available_time", "decision_time", "max_source_observation_time", "max_source_available_time")
-                        if plan.kind == "feature" else
-                        ("decision_time", "label_start_time", "label_end_time", "first_actual_observation_time", "last_actual_observation_time", "available_time")
-                    )
-                    for column in time_columns:
-                        if column in frame:
-                            frame[column] = pd.to_datetime(frame[column], utc=True, errors="raise")
-                    yield frame
-
-    def partition_schema(name, index, schema):
-        source_schema = source_schemas[index]
-        if b"research_pipeline_causal_lineage" not in (source_schema.metadata or {}):
-            return schema
-        fields = [field.with_metadata(source_schema.field(field.name).metadata) for field in schema]
-        return pa.schema(fields, metadata={**(schema.metadata or {}), **(source_schema.metadata or {})})
+                    yield external.objects_root / commit.semantic_hash / relative
 
     schedule = ({"causal_plan": plan.to_dict()} if schedule_reference is None else
                 {"causal_plan": plan.header(), "schedule_reference": schedule_reference})
     _write_partitioned_artifact(
-        staging, partitioned_tables={table_name: frames()}, tables=lambda: {}, status="pass",
-        extra={"contract_version": "project-causal-daily-v1", "semantics_hash": semantics.semantics_hash,
-               **schedule}, partition_schema=partition_schema,
+        staging, partitioned_tables={table_name: partitions()}, tables=lambda: {}, status="pass",
+        extra={"contract_version": "project-causal-daily-v2", "semantics_hash": semantics.semantics_hash,
+               **schedule},
     )
+
 
 class _CausalInputs(tuple):
     """保留原三项输入交接，并携带核心直接来源引用。"""

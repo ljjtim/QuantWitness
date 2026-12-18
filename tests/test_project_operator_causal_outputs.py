@@ -149,7 +149,7 @@ def _commit_and_verify(root, result):
     staging = store.prepare()
     shutil.copyfile(output.path, staging / "values.parquet")
     commit = store.commit(staging, artifact_name="out", artifact_type=output.artifact_type,
-        producer_scope="project", core_time_facts=pa.Table.from_pylist(result.causal_facts["records"]),
+        producer_scope="project", core_time_facts=result.causal_facts["table"],
         causal_time_key_columns=tuple(result.causal_facts["key_columns"]))
     assert store.verify(commit.semantic_hash) == commit
     directory = store.objects_root / commit.semantic_hash

@@ -23,7 +23,9 @@ from research_pipeline.data_plane import (
     PartitionedDatasetResolver,
     build_minute_partitioned_dataset,
 )
+from research_pipeline.data_plane.direct_sources import DirectReadSession
 from research_pipeline.data_plane.verification_lifecycle import (
+    RunScopedArtifactVerification,
     activate_artifact_verification,
 )
 from research_pipeline.domain.minute_request_scope import MinuteRequestCalendar
@@ -186,8 +188,15 @@ class DailyMarketSource:
             reference=raw, open_reference=bundle["references"][open_request_id],
             plan=plans[request_id].to_dict(), open_plan=plans[open_request_id].to_dict(),
             source_identity=bundle["bundle_hash"])
-        self._setup(self.descriptor, scope, symbols, context.effective_resource_budget.memory_bytes,
-                    plans[request_id], plans[open_request_id], lifecycle)
+        self._session = RunScopedArtifactVerification(self.descriptor["root"])
+        self._session.direct_reads = DirectReadSession()
+        try:
+            with activate_artifact_verification(self._session):
+                self._setup(self.descriptor, scope, symbols, context.effective_resource_budget.memory_bytes,
+                            plans[request_id], plans[open_request_id], lifecycle)
+        except BaseException:
+            self.close()
+            raise
 
     @classmethod
     def from_frozen(cls, descriptor, scope, symbols, memory, lifecycle):
@@ -196,6 +205,7 @@ class DailyMarketSource:
         )
 
         market = cls.__new__(cls)
+        market._session = None  # 读取进程的共享实例由 Launcher 关闭。
         market._setup(descriptor, scope, symbols, memory, admitted_plan_from_dict(descriptor["plan"]),
                       admitted_plan_from_dict(descriptor["open_plan"]), lifecycle)
         return market
@@ -306,7 +316,8 @@ class DailyMarketSource:
         return dict(self._statistics)
 
     def close(self):
-        pass
+        if self._session is not None:
+            self._session.direct_reads.close()
 
 
 def open_market_source(context, payload, scope, symbols, parameters, lifecycle=None):
@@ -537,4 +548,9 @@ class FinancialDayReader:
 
 @lru_cache(maxsize=1)
 def _financial_day_reader(manifest):
-    return FinancialDayReader(manifest)
+    from .native_data import _binding_lock, _launcher_verification
+
+    # 与订阅首次解析串行，避免同时在同一个保活连接上核验来源。
+    with _binding_lock:
+        _launcher_verification(str(Path(manifest).parent))
+        return FinancialDayReader(manifest)

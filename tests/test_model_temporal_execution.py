@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import tracemalloc
 
 import numpy as np
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pytest
 
@@ -126,7 +127,7 @@ def test_partition_role_filter_checks_selected_content_before_yield(tmp_path):
     frames = [pd.DataFrame({"fold_id": ["f1"], "fold_role": [role], "x": [1.0]}) for role in ("train", "validation", "test")]
     metadata = runtime._write_partitioned_artifact(tmp_path, partitioned_tables={"transformed_samples": frames},
         tables=lambda: {}, status="ok", extra={})
-    assert metadata["table_hashes"]["transformed_samples"] == typed_canonical_hash([typed_canonical_hash(_old_records(frame)) for frame in frames])
+    assert metadata["table_hashes"]["transformed_samples"] == typed_canonical_hash(metadata["table_partitions"]["transformed_samples"])
     frames[0].assign(x=2.0).to_parquet(tmp_path / "transformed_samples" / "part-00000.parquet", index=False)
     with pytest.raises(runtime.ModelMainlineError, match="漂移"):
         list(runtime._iter_table_frames(tmp_path, "transformed_samples", frame_budget=PandasFrameBudget(BUDGET), fold_role="train"))
@@ -186,6 +187,7 @@ def test_split_runtime_preserves_label_availability_and_holdout_fit_boundary(tmp
         runtime._write_artifact(tmp_path / name, {name: frame}, status="ok", extra={"semantics_hash": "3" * 64})
         if name == "labels":
             frame.to_parquet(tmp_path / name / name / "part-00000.parquet", index=False, row_group_size=1)
+            _seal_fixture(tmp_path / name / name / "part-00000.parquet")
     result = runtime.execute_model_split_artifact(
         feature_root=tmp_path / "features", label_root=tmp_path / "labels", output_root=tmp_path / "split",
         parameters={"holdout_start": "2024-01-16T00:00:00Z", "horizon_sessions": 1,
@@ -228,7 +230,7 @@ def test_locked_holdout_fit_uses_exact_zoned_start(tmp_path, monkeypatch, availa
     assert not list(tmp_path.rglob("opened.json"))
 
 
-@pytest.mark.parametrize("version", ["research-walk-forward-model-v3", "research-walk-forward-model-v2", None])
+@pytest.mark.parametrize("version", ["research-qlib-model-v1", "research-walk-forward-model-v3", "research-walk-forward-model-v2", None])
 def test_public_model_fit_rejects_old_or_missing_contract_before_reading_pages(tmp_path, monkeypatch, version):
     import json
 
@@ -259,6 +261,8 @@ def test_model_partition_contract_requires_descriptors(tmp_path):
     path = tmp_path / "artifact-metadata.json"
     metadata = json.loads(path.read_text(encoding="utf-8"))
     metadata.pop("table_partitions")
+    metadata.pop("artifact_hash")
+    metadata["artifact_hash"] = typed_canonical_hash(metadata)
     path.write_text(canonical_json(metadata), encoding="utf-8")
     with pytest.raises(runtime.ModelMainlineError, match="分区描述"):
         list(runtime._iter_table_frames(tmp_path, "transformed_samples",

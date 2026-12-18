@@ -1,6 +1,7 @@
 """显式预测资格保留无Label尾部，不把历史上下文扩成当期候选。"""
 import json
 import numpy as np
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -105,6 +106,7 @@ def test_full_runtime_split_tail_prediction_range_and_holdout(tmp_path, unlabele
     labels=labels[labels.observation_session < (days[40] if unlabeled_fold else last)]
     runtime._write_artifact(tmp_path/"labels",{"labels":labels},status="ok",extra={"semantics_hash":"3"*64})
     labels.to_parquet(tmp_path/"labels/labels/part-00000.parquet",index=False,row_group_size=1)
+    _seal_fixture(tmp_path/"labels/labels/part-00000.parquet")
     runtime._write_artifact(tmp_path/"index",{"prediction_index":index},status="ok",extra={"semantics_hash":"3"*64})
     runtime.execute_model_split_artifact(feature_root=tmp_path/"features",label_root=tmp_path/"labels",prediction_index_root=tmp_path/"index",
         parameters=params,output_root=tmp_path/"split",fixed_clock="2024-06-01T00:00:00Z",max_memory_bytes=BUDGET)
@@ -140,6 +142,7 @@ def test_linear_real_chain_keeps_tail_and_purged_validation_out_of_scores(tmp_pa
         if attempt:labels.loc[labels.observation_session.eq(days[39]),"forward_return"]=1e12
         runtime._write_artifact(tmp_path/"labels",{"labels":labels},status="ok",extra={"semantics_hash":"3"*64})
         labels.to_parquet(tmp_path/"labels/labels/part-00000.parquet",index=False,row_group_size=1)
+        _seal_fixture(tmp_path/"labels/labels/part-00000.parquet")
         root=tmp_path/str(attempt)
         runtime.execute_model_split_artifact(feature_root=tmp_path/"features",label_root=tmp_path/"labels",prediction_index_root=tmp_path/"index",
             parameters=params,output_root=root/"split",fixed_clock="2024-06-01T00:00:00Z",max_memory_bytes=BUDGET)
@@ -178,6 +181,7 @@ def test_linear_locked_holdout_missing_labels_only_loads_after_opened(tmp_path, 
     labels=labels[labels.observation_session < days[60]]
     runtime._write_artifact(tmp_path/"labels",{"labels":labels},status="ok",extra={"semantics_hash":"3"*64})
     labels.to_parquet(tmp_path/"labels/labels/part-00000.parquet",index=False,row_group_size=1)
+    _seal_fixture(tmp_path/"labels/labels/part-00000.parquet")
     runtime._write_artifact(tmp_path/"index",{"prediction_index":index},status="ok",extra={"semantics_hash":"3"*64})
     runtime.execute_model_split_artifact(feature_root=tmp_path/"features",label_root=tmp_path/"labels",prediction_index_root=tmp_path/"index",
         parameters=params,output_root=tmp_path/"split",fixed_clock="2024-06-01T00:00:00Z",max_memory_bytes=BUDGET)
@@ -190,7 +194,7 @@ def test_linear_locked_holdout_missing_labels_only_loads_after_opened(tmp_path, 
         research_series_json=canonical_json(research_series(tmp_path)),holdout_unlock_at="2024-06-01T00:00:00Z",fixed_clock="2024-06-02T00:00:00Z")
     loader=runtime._load_table
     def checked(root,name,**kwargs):
-        if name=="locked_prediction_index":
+        if name in {"locked_prediction_index", "labels"}:
             assert list((tmp_path/"test-model/ledgers").rglob("opened.json"))
         return loader(root,name,**kwargs)
     monkeypatch.setattr(runtime,"_load_table",checked)
@@ -216,6 +220,7 @@ def test_final_sequence_uses_locked_index_endpoints_without_labels(tmp_path):
     labels=labels[labels.observation_session<days[60]]
     runtime._write_artifact(tmp_path/"labels",{"labels":labels},status="ok",extra={"semantics_hash":"3"*64})
     labels.to_parquet(tmp_path/"labels/labels/part-00000.parquet",index=False,row_group_size=1)
+    _seal_fixture(tmp_path/"labels/labels/part-00000.parquet")
     runtime._write_artifact(tmp_path/"index",{"prediction_index":index},status="ok",extra={"semantics_hash":"3"*64})
     runtime.execute_model_split_artifact(feature_root=tmp_path/"features",label_root=tmp_path/"labels",prediction_index_root=tmp_path/"index",
         parameters=params,output_root=tmp_path/"split",fixed_clock="2024-06-01T00:00:00Z",max_memory_bytes=BUDGET)

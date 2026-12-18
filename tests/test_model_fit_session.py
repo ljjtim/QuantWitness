@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from research_pipeline.platform import typed_canonical_hash
+from research_pipeline.runtime import logical_table_verification as verification
 from research_pipeline.research.dataframe_budget import pandas_frame_bytes
 from research_pipeline.research.modeling import ModelMainlineError
 from research_pipeline.runtime import model_fit_parallel as parallel
@@ -39,7 +40,7 @@ def add_windows(root):
                                            "context_index": np.zeros(len(samples), dtype="int64")}),
         "sequence_exclusions": pd.DataFrame({"sample_id": ["warmup-only"], "reason_code": ["insufficient_history"]})}
     extra = {name: value for name, value in metadata.items()
-             if name not in {"contract_version", "status", "row_counts", "table_hashes", "artifact_hash"}}
+             if name not in {"contract_version", "status", "row_counts", "table_hashes", "table_partitions", "table_hash_modes", "artifact_hash"}}
     from research_pipeline.runtime.model_sequence import SEQUENCE_ARTIFACT_SCHEMA
     extra["sequence"] = dict(schema=SEQUENCE_ARTIFACT_SCHEMA, step_len=2,
         feature_columns=metadata["feature_columns"], calendar_sessions=["2024-01-02", "2024-01-03"],
@@ -52,15 +53,15 @@ def test_twelve_tasks_load_and_hash_once_per_worker_session(tmp_path, monkeypatc
     _prepare_split(tmp_path)
     metadata = add_windows(tmp_path) if sequence else metadata_for(tmp_path)
     loads, hashes, row_indexes, candidates = [], [], [], []
-    original_load, original_hash, original_positions = model._load_table, model.typed_canonical_hash_streamed, model._fit_fold_positions
+    original_load, original_hash, original_positions = model._load_table, verification.parquet_descriptor, model._fit_fold_positions
 
     def load(root, name, **kwargs):
         loads.append(name)
         return original_load(root, name, **kwargs)
 
-    def hash_records(records):
-        hashes.append(1)
-        return original_hash(records)
+    def hash_file(path):
+        hashes.append(path.parent.name)
+        return original_hash(path)
 
     def positions(*args):
         row_indexes.append(1)
@@ -76,14 +77,14 @@ def test_twelve_tasks_load_and_hash_once_per_worker_session(tmp_path, monkeypatc
         return {"fit_scope_ref": kwargs["fit_scope_ref"]}
 
     monkeypatch.setattr(model, "_load_table", load)
-    monkeypatch.setattr(model, "typed_canonical_hash_streamed", hash_records)
+    monkeypatch.setattr(verification, "parquet_descriptor", hash_file)
     monkeypatch.setattr(model, "_fit_fold_positions", positions)
     monkeypatch.setattr(model, "fit_bundle", fit)
     session = {}
     for task in tasks_for(tmp_path, metadata):
         model._execute_spawn_fit({**task, "_worker_session_inputs": session})
     expected = ["samples"] + (["sequence_context", "sequence_targets", "sequence_members", "sequence_exclusions"] if sequence else [])
-    assert loads == [] and len(hashes) == len(expected)
+    assert loads == [] and sorted(hashes) == sorted(expected)
     assert len(row_indexes) == 12 and len(candidates) == 12
     cached = session["model_fit"]
     assert cached["samples"].x1.iloc[0] != -999
@@ -120,7 +121,7 @@ def test_changed_identity_cannot_hit_cached_input(tmp_path, monkeypatch):
     metadata["semantics_hash"] = "f" * 64
     path = tmp_path / "split/artifact-metadata.json"
     path.write_text(json.dumps(metadata), encoding="utf-8")
-    with pytest.raises(ModelMainlineError, match="元数据发生变化"):
+    with pytest.raises(ModelMainlineError, match="元数据身份发生漂移"):
         model._execute_spawn_fit({**task, "_worker_session_inputs": session})
     metadata["artifact_hash"] = typed_canonical_hash({k: v for k, v in metadata.items() if k != "artifact_hash"})
     path.write_text(json.dumps(metadata), encoding="utf-8")

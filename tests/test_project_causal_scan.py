@@ -7,12 +7,15 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from research_pipeline.platform.project_causal_contract import CausalWorkItem
 from research_pipeline.runtime.project_causal_worker import _source_window_row_groups
 
 
 def _groups(parquet, source, partition_ids, timezone):
-    item = SimpleNamespace(window_start=pd.Timestamp("1900-01-01T00:00:00+00:00"),
-                           window_end=pd.Timestamp("2100-01-01T00:00:00+00:00"))
+    source.port = "bars"
+    item = CausalWorkItem((), pd.Timestamp("2100-01-01T00:00:00Z"),
+                          pd.Timestamp("1900-01-01T00:00:00Z"), pd.Timestamp("2100-01-01T00:00:00Z"),
+                          {"bars": tuple(partition_ids)})
     return _source_window_row_groups(parquet, source, partition_ids, timezone, item)
 
 

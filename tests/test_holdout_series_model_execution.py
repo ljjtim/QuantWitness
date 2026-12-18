@@ -119,6 +119,16 @@ def test_runtime_seals_series_with_the_real_holdout_lifecycle(tmp_path, monkeypa
                 ("target_kind", "objective", "research_identity_hash", "thread_count")} | {"root_seed": 7},
             "selection": {"selection_hash": "3" * 64}})
     ledger_root = tmp_path / "test-model" / "ledgers"
+    load_table = runtime._load_table
+    target_reads = []
+
+    def watch_target(root, table, **kwargs):
+        if table == "labels":
+            assert len(list(ledger_root.glob("*/opened.json"))) == 1
+            target_reads.append(kwargs["columns"])
+        return load_table(root, table, **kwargs)
+
+    monkeypatch.setattr(runtime, "_load_table", watch_target)
     calls = []
 
     def fit(train, valid, **kwargs):
@@ -146,6 +156,7 @@ def test_runtime_seals_series_with_the_real_holdout_lifecycle(tmp_path, monkeypa
     assert result["status"] == "model_locked_holdout_succeeded"
     predictions = _read(tmp_path / "holdout", "holdout_predictions")
     assert len(predictions) == 30
+    assert len(target_reads) == 1 and metadata["target_field"] in target_reads[0]
     assert set(predictions.sample_id) == set(_read(tmp_path / "split", "holdout_index").sample_id)
     receipt = _read(tmp_path / "holdout", "holdout_receipt").iloc[0]
     assert receipt.status == "committed"

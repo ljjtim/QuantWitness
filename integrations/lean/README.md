@@ -42,6 +42,10 @@ sdist 包含 LEAN 安装资源，解压后可按相同步骤使用。Linux/macOS
 
 源数据库严格只读。报告直接读取本次正式 Result。入口不删除已有运行或历史结果，不提交文件。
 
+`run.ps1` 成功时标准输出只包含一个 JSON 对象，与输出目录的 `acceptance-timing.json` 一致，可直接传给 `ConvertFrom-Json`。错误仍通过退出码和标准错误报告。若验收阶段失败且已有记录，标准输出保留该失败记录。安装或同步失败时尚无验收记录。
+
+外层 `stage_seconds` 记录 prepare、admit、run 和报告阶段。内层 `node_stage_observations.stage_seconds` 分别记录环境核验、输入准备、原生数据准备、运行锁写入、引擎配置、引擎执行（`engine_execute`）、引擎退出后处理和提交前输出写入。各内层阶段互不重叠。`run_seconds_outside_recorded_node_stages` 是 run 扣除这些阶段的余量，包含其他节点、监督和结果发布。历史记录的 execute 包含部分准备工作，不能与当前 engine_execute 直接比较。
+
 纯日线研究可以省略 `-MinuteRoot`。一分钟请求须提供分钟根。输入默认直接读取，添加 `-PersistInputs` 才保存普通查询输入。LEAN 在 Launcher 内读取已冻结的分钟 Parquet、日线原始行情和开盘来源。日线使用只读 DuckDB 或现有 Parquet 工件，现货规则直接读取冻结规则 Parquet，期货按会话读取规则和结算。交接按交易日限制内存；执行过程不生成行情副本。
 
 安装和源码同步成功后保存完整的安装审计凭证。正常运行核对安装版本和关键文件元数据。添加 `-StrictAudit` 可在本次研究中复验完整的执行依赖 SHA-256。

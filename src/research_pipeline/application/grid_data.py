@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from research_pipeline.platform.metric_contracts import builtin_metric_output_path
 
 from .grid_data_contract import _columnar_materialization_plans, _verify_data_bundle
@@ -377,6 +378,7 @@ def _fingerprint(path: Path) -> dict[str, int]:
     return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
 
+@timed("read")
 def execute_data_columnar_materialize_v1(
     context: OperatorRuntimeContext,
 ) -> RuntimeNodeValue:

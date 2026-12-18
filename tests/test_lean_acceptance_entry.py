@@ -167,3 +167,45 @@ def test_run_uses_declared_memory_for_dispatch_sampling_and_record(tmp_path, mon
     assert sampled['sampled_memory_within_budget'] is not over_budget
     assert record['status'] == ('failed' if over_budget else 'pass')
     assert len(reports) == (0 if over_budget else 2)
+
+
+def test_node_clock_intervals_partition_run_without_overlap(tmp_path, monkeypatch):
+    from research_pipeline.runtime.lean import execution, inputs, native_data
+
+    root = tmp_path / "lean"
+    root.mkdir()
+    for name, payload in {
+        "parquet-read": {"daily_selected_rows": {}, "financial_days": {}},
+        "r-a-summary": {"state": {"Status": "Completed"}},
+        "engine-status": {"status": "completed", "host_finished": True},
+    }.items():
+        (root / f"{name}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    spec = SimpleNamespace(operator_id="op", operator_version="1")
+    token = SimpleNamespace(manifest=SimpleNamespace(operator_spec=spec))
+    registry = SimpleNamespace(project_token_by_implementation=lambda _: token, bundle_paths={"impl": tmp_path})
+    service = SimpleNamespace(project_registry=registry, project_parameters_by_node={
+        "node": {"lean_runtime": {}, "strategy_declaration": {}},
+    })
+    context = SimpleNamespace(node=SimpleNamespace(node_id="node", implementation_id="impl"), work_dir=tmp_path)
+    market = SimpleNamespace(frequency="1d", close=lambda: None)
+    monkeypatch.setattr(execution, "time", SimpleNamespace(monotonic=lambda: 0, perf_counter=iter(range(9)).__next__))
+    for name in ("project_runtime_identity", "_engine_config", "_run_engine", "OperatorRuntimeContext"):
+        monkeypatch.setattr(execution, name, lambda *args: None)
+    monkeypatch.setattr(execution, "validate_lean_runtime", lambda runtime: runtime)
+    monkeypatch.setattr(execution, "parse_strategy_declaration", lambda _: SimpleNamespace(asset_class="cn_stock"))
+    monkeypatch.setattr(inputs, "prepare_lean_inputs", lambda *args: {
+        "_market_source": market, "_input_manifest": {}, "_strategy_input": {}, "dates": [],
+    })
+    monkeypatch.setattr(native_data, "prepare_native_data", lambda *args: ({}, {}))
+    monkeypatch.setattr(execution, "_publish_lean_output", lambda *args: args[2]["stage_seconds"])
+    stages = execution.execute_lean_strategy_node(
+        service, node_context=context, run_id="r", attempt_id="a", environment={})
+    assert stages == dict.fromkeys(("runtime_verify", "prepare", "native_data_prepare", "runtime_lock_write",
+                                   "engine_setup", "engine_execute", "post_engine"), 1)
+    assert entry.outside_node_seconds(8, stages) == 1
+    assert entry.outside_node_seconds(7, stages) == 0
+    with pytest.raises(ValueError):
+        entry.outside_node_seconds(6, stages)
+    with pytest.raises(ValueError):
+        entry.outside_node_seconds(8, {"engine_execute": -1})

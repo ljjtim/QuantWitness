@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from argparse import Namespace
 import json
 from pathlib import Path
@@ -47,6 +48,7 @@ def _arguments(args, **updates) -> Namespace:
     return Namespace(**{**vars(args), **updates})
 
 
+@timed("prepare")
 def execute_workspace(args, *, documents=None, allocation_handler=None) -> dict[str, object]:
     """逐阶段委托主链服务，返回阶段事实及当前结果位置。"""
     if getattr(args, "execution_id", None):
@@ -333,6 +335,7 @@ def _continue_workspace(args, *, initial_outcome=None, config=None):
         raise
 
 
+@timed("publish")
 def _finish_execution(args, outcome, execution_root, *, continuing=False):
     stages = outcome["stages"]
     stage = "report"

@@ -25,106 +25,80 @@ def reject_database_access(monkeypatch):
 
 
 def _facts(count=4, *, label=False):
-    sources = [f"source/partition-{index:02d}/" + "a" * 64 for index in range(65)]
-    records = []
-    for index in range(count):
-        row = {"entity_id": f"股票-{index:06d}",
-               "observation_session": "2024-01-02T00:00:00.000000000Z",
-               "decision_time": "2024-01-02T07:00:00.123456789Z"}
-        if label:
-            row.update({"horizon_sessions": 2,
-                        "first_actual_observation_time": "2024-01-03T01:31:00.000000000Z",
-                        "last_actual_observation_time": "2024-01-04T07:00:00.000000000Z",
-                        "available_time": "2024-01-04T07:01:00.000000000Z"})
-        else:
-            row.update({"window_sessions": 20, "feature_id": "momentum",
-                        "max_source_observation_time": "2024-01-02T06:59:00.000000000Z",
-                        "source_partition_ids": list(sources),
-                        "max_source_available_time": "2024-01-02T06:59:01.000000000Z"})
-        records.append(row)
-    keys = ["entity_id", "observation_session"] + (
-        ["horizon_sessions"] if label else ["window_sessions", "feature_id"])
-    return {"key_columns": keys, "lineage": [{"port": "bars", "source_partition_ids": sources}],
-            "records": records}
+    from datetime import date
+
+    sources = [f"partition-{i:02d}/" + "a" * 64 for i in range(65 if count == 8192 else 8)]
+    stamp = pa.scalar(1704178800123456789, type=pa.timestamp("ns", tz="Asia/Shanghai"))
+    columns = {
+        "entity_id": pa.array([f"S{i}" for i in range(count)], type=pa.string()),
+        "observation_session": pa.repeat(pa.scalar(date(2024, 1, 2)), count),
+        "decision_time": pa.repeat(stamp, count),
+    }
+    if label:
+        columns["horizon_sessions"] = pa.repeat(1, count)
+        columns["available_time"] = pa.repeat(stamp, count)
+    else:
+        columns["feature_id"] = pa.repeat("factor", count)
+        columns["max_source_observation_time"] = pa.repeat(stamp, count)
+        columns["source_partition_ids"] = pa.repeat(pa.scalar(sources), count)
+    return {"key_columns": ["entity_id", "observation_session",
+                            "horizon_sessions" if label else "feature_id"],
+            "lineage": [{"port": "bars", "source_partition_ids": sources}],
+            "table": pa.table(columns)}
 
 
-def _assert_exact(actual, expected):
-    assert actual == expected
-    assert type(actual["records"]) is list
-    for row, original in zip(actual["records"], expected["records"]):
-        assert list(row) == list(original)
-        for name in original:
-            assert type(row[name]) is type(original[name])
+@pytest.mark.parametrize("count", [8192, 65536])
+@pytest.mark.parametrize("label", [False, True])
+def test_exact_columnar_roundtrip(tmp_path, label, count):
+    facts = _facts(count, label=label)
+    descriptor = write_causal_facts(facts, tmp_path)
+    assert descriptor["version"] == "causal-facts-v2"
+    assert len(descriptor["source_partition_lists"]) == int(not label)
+    assert len(json.dumps(descriptor)) < 16384
+    path = tmp_path / descriptor["path"]
+    assert pq.read_metadata(path).num_row_groups == count // 8192
+    assert "source_partition_ids" not in pq.read_schema(path).names
+    assert path.stat().st_size + len(json.dumps(descriptor)) < facts["table"].nbytes / (2 if label else 10)
+    actual = read_causal_facts(json.loads(json.dumps(descriptor)), tmp_path)
+    assert actual["table"].equals(facts["table"], check_metadata=True)
+    assert actual["lineage"] == facts["lineage"]
+    assert actual["key_columns"] == facts["key_columns"]
 
 
 @pytest.mark.parametrize("label", [False, True])
-def test_large_roundtrip_and_size(tmp_path, label, record_property):
-    facts = _facts(8192, label=label)
-    descriptor = write_causal_facts(facts, tmp_path)
-    _assert_exact(read_causal_facts(json.loads(json.dumps(descriptor)), tmp_path), facts)
-    assert set(descriptor) == {"version", "path", "row_count", "key_columns", "lineage",
-                               "source_partition_lists"}
-    assert descriptor["row_count"] == 8192
-    assert descriptor["source_partition_lists"] == ([] if label else [facts["records"][0]["source_partition_ids"]])
-    parquet_path = tmp_path / descriptor["path"]
-    assert parquet_path.is_relative_to(tmp_path / "causal-facts")
-    assert not (tmp_path / "outputs").exists()
-    table = pq.read_table(parquet_path)
-    assert "source_partition_ids" not in table.column_names
-    if not label:
-        assert pa.types.is_integer(table.schema.field("__source_partition_ids_ref").type)
-        assert set(table.column("__source_partition_ids_ref").to_pylist()) == {0}
-    total = parquet_path.stat().st_size + len(json.dumps(descriptor, ensure_ascii=False).encode("utf-8"))
-    original_size = len(json.dumps(facts, ensure_ascii=False).encode("utf-8"))
-    assert total < original_size / (10 if not label else 2)
-    record_property("json_bytes", original_size)
-    record_property("encoded_bytes", total)
+def test_reject_empty(tmp_path, label):
+    with pytest.raises(RuntimeIntegrityError, match="不能为空"):
+        facts = _facts(label=label)
+        facts["table"] = facts["table"].slice(0, 0)
+        write_causal_facts(facts, tmp_path)
 
 
-def test_65536_records_roundtrip_in_multiple_row_groups(tmp_path):
-    facts = _facts(65536)
-    descriptor = write_causal_facts(facts, tmp_path)
-    _assert_exact(read_causal_facts(descriptor, tmp_path), facts)
-    with pq.ParquetFile(tmp_path / descriptor["path"]) as parquet:
-        assert parquet.metadata.num_rows == 65536
-        assert parquet.num_row_groups == 8
-
-
-@pytest.mark.parametrize("label", [False, True])
-def test_empty_records_are_explicit(tmp_path, label):
-    facts = _facts(0, label=label)
-    descriptor = write_causal_facts(facts, tmp_path)
-    assert descriptor["row_count"] == 0
-    assert descriptor["source_partition_lists"] == []
-    _assert_exact(read_causal_facts(descriptor, tmp_path), facts)
-    table = pq.read_table(tmp_path / descriptor["path"])
-    assert table.num_rows == 0
-    assert table.column_names == facts["key_columns"]
-
-
-def test_multiple_source_lists_keep_order_and_duplicates(tmp_path):
+def test_reject_inconsistent_sources(tmp_path):
     facts = _facts()
-    lists = [["b", "a", "b"], [], ["a", "b"]]
-    for row, sources in zip(facts["records"], [lists[0], lists[1], lists[2], lists[0]]):
-        row["source_partition_ids"] = sources
-    descriptor = write_causal_facts(facts, tmp_path)
-    assert descriptor["source_partition_lists"] == lists
-    actual = read_causal_facts(descriptor, tmp_path)
-    _assert_exact(actual, facts)
-    actual["records"][0]["source_partition_ids"].append("额外来源")
-    assert actual["records"][3]["source_partition_ids"] == lists[0]
-    assert descriptor["source_partition_lists"] == lists
+    table = facts["table"]
+    facts["table"] = table.set_column(table.num_columns - 1, "source_partition_ids",
+                                      pa.array([["a"], ["b"], ["a"], ["a"]]))
+    with pytest.raises(RuntimeIntegrityError, match="来源"):
+        write_causal_facts(facts, tmp_path)
+    facts["table"] = table.drop(["source_partition_ids"])
+    with pytest.raises(RuntimeIntegrityError, match="来源"):
+        write_causal_facts(facts, tmp_path)
 
 
-def test_scalar_key_types_and_nanosecond_strings(tmp_path):
-    scalars = ["001", 7, 2.5, True, False, 2**60 + 1, 1.0]
-    facts = {"key_columns": ["key"], "lineage": [], "records": [
-        {"key": key, "int_key": 2**60 + index, "float_key": 0.5 + index,
-         "bool_key": index % 2 == 0, "time": "2024-01-02T07:00:00.123456789+08:00",
-         "optional": None if index == 0 else "ok"}
-        for index, key in enumerate(scalars)
-    ]}
-    _assert_exact(read_causal_facts(write_causal_facts(facts, tmp_path), tmp_path), facts)
+def test_mixed_scalar_keys_roundtrip_and_attach(tmp_path):
+    from research_pipeline.runtime.project_causal import _key_array
+    from research_pipeline.platform.causal_time import attach_core_time_facts_arrow
+
+    facts = _facts()
+    keys = _key_array((2**60 + 3, 1.5, True, "s"))
+    table = facts["table"].set_column(0, "entity_id", keys)
+    facts["table"] = table.append_column("max_source_available_time", table["decision_time"])
+    actual = read_causal_facts(write_causal_facts(facts, tmp_path), tmp_path)
+    assert actual["table"].equals(facts["table"])
+    values = table.select(facts["key_columns"]).take([3, 0, 2, 1])
+    result = attach_core_time_facts_arrow(values, actual["table"],
+                                          key_columns=facts["key_columns"], is_feature=True)
+    assert result.select(facts["key_columns"]).equals(values)
 
 
 def _rewrite(tmp_path, descriptor, transform):
@@ -195,7 +169,7 @@ def test_reject_old_or_unknown_version(tmp_path):
     with pytest.raises(RuntimeIntegrityError, match="版本"):
         read_causal_facts(_facts(), tmp_path)
     descriptor = write_causal_facts(_facts(), tmp_path)
-    descriptor["version"] = "causal-facts-v0"
+    descriptor["version"] = "causal-facts-v1"
     with pytest.raises(RuntimeIntegrityError, match="版本"):
         read_causal_facts(descriptor, tmp_path)
 
@@ -208,8 +182,8 @@ def test_reject_invalid_key_columns_on_write(tmp_path, keys):
         write_causal_facts(facts, tmp_path)
 
 
-def test_reject_inconsistent_record_columns(tmp_path):
+def test_reject_null_key(tmp_path):
     facts = _facts()
-    facts["records"][1].pop("feature_id")
-    with pytest.raises(RuntimeIntegrityError, match="列不一致"):
+    facts["table"] = facts["table"].set_column(0, "entity_id", pa.nulls(4))
+    with pytest.raises(RuntimeIntegrityError, match="空值"):
         write_causal_facts(facts, tmp_path)

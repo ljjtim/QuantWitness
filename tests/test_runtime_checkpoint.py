@@ -137,6 +137,8 @@ def test_checkpoint_rejects_current_identity_mismatch_and_legacy_schema(tmp_path
         CheckpointManifest.from_dict({"contract_version": "research-runtime-checkpoint-v2"})
     with pytest.raises(RuntimeIntegrityError, match="旧 checkpoint"):
         CheckpointManifest.from_dict({"contract_version": "research-runtime-checkpoint-v3"})
+    with pytest.raises(RuntimeIntegrityError, match="旧 checkpoint"):
+        CheckpointManifest.from_dict({"contract_version": "research-runtime-checkpoint-v4"})
 
 
 def test_partial_staging_is_never_reused_and_can_be_recomputed(tmp_path) -> None:

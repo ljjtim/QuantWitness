@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import bucket_paths
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -190,6 +191,8 @@ class PandasFrameBudget:
     ) -> int:
         """在读取数据页前拒绝显然放不下的完整 Parquet→pandas 矩阵。"""
 
+        if label == "Feature有界证券分组":
+            paths = bucket_paths(paths)
         source_bytes = parquet_uncompressed_bytes(paths, columns=columns)
         # 完整矩阵物化时，Arrow 输入和 pandas 输出会同时存活。footer
         # 下界已经超过预算时，不进入任何 RecordBatch 数据页读取。

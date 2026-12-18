@@ -205,17 +205,6 @@ def test_session_resource_limit_terminates_worker(tmp_path):
 
 def test_formal_causal_node_uses_session_and_keeps_8192_boundary(tmp_path, monkeypatch):
     import test_project_causal_service as service_tests
-    from research_pipeline.runtime.execution_service import RuntimeExecutionService
-
-    original_init = RuntimeExecutionService.__init__
-
-    def initialize(self, *args, **kwargs):
-        parameters = kwargs.get("project_parameters_by_node", {})
-        if "project" in parameters:
-            parameters["project"]["worker_lifecycle"] = "stateless_session"
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(RuntimeExecutionService, "__init__", initialize)
     monkeypatch.setattr(service_tests, "_registry", lambda root, kind, **kwargs: _registry(root, kind))
     from research_pipeline.runtime import project_causal_execution
     original_attempt = project_causal_execution.execute_project_worker_attempt
@@ -227,7 +216,7 @@ def test_formal_causal_node_uses_session_and_keeps_8192_boundary(tmp_path, monke
         return result
     monkeypatch.setattr(project_causal_execution, 'execute_project_worker_attempt', capture_output)
     service_tests.test_runtime_causal_node_uses_real_snapshot_and_bounded_key_batches(
-        tmp_path, "feature", False, "ok", monkeypatch)
+        tmp_path, "feature", False, "session", monkeypatch)
     assert not [path for path in (tmp_path/'work').glob('causal-*') if path.is_dir()]
     assert [table.num_rows for table in outputs] == [8192, 1]
     pids = {table.column("worker_pid")[0].as_py() for table in outputs}

@@ -1,16 +1,65 @@
-"""正式工件的同运行表逻辑验收复用。"""
+"""正式工件的同运行文件与表声明验收复用。"""
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 import json
 
-import pyarrow.parquet as pq
 from research_pipeline.platform import typed_canonical_hash
 
 from research_pipeline.data_plane.verification_lifecycle import (
     RunScopedArtifactVerification, current_artifact_verification,
 )
 from .errors import RuntimeIntegrityError
+from .external_artifact import parquet_descriptor
+
+PARQUET_FILES = "parquet-files-v1"
+AUDIT_RECORDS = "audit-records-v1"
+
+
+def audit_table(name, rows):
+    return name == "fit_audit" or (name == "learning_curves" and rows == 0)
+
+
+def validate_table_declaration(metadata, name, paths, *, selected=None, commit=None):
+    """声明始终整表闭合，文件内容仅按调用方选中的分区验收。"""
+    rows = metadata["row_counts"][name]
+    mode = metadata.get("table_hash_modes", {}).get(name)
+    digest = metadata.get("table_hashes", {}).get(name)
+    if not paths or not isinstance(digest, str):
+        raise RuntimeIntegrityError(f"生产表证明缺少声明: {name}")
+    if audit_table(name, rows):
+        if mode != AUDIT_RECORDS or len(paths) != 1 or (
+            commit and commit.row_counts[f"{name}/{paths[0].name}"] != rows
+        ):
+            raise RuntimeIntegrityError(f"生产表证明审计声明不一致: {name}")
+        return
+    items = metadata.get("table_partitions", {}).get(name)
+    if (mode != PARQUET_FILES or not isinstance(items, list)
+            or any(not isinstance(d, dict) or not {"path", "row_count", "schema_hash", "sha256"} <= d.keys()
+                   or type(d["row_count"]) is not int for d in items)
+            or [d["path"] for d in items] != [path.name for path in paths]
+            or sum(d["row_count"] for d in items) != rows or typed_canonical_hash(items) != digest):
+        raise RuntimeIntegrityError(f"生产表证明分区声明不一致: {name}")
+    for path, item in zip(paths, items):
+        if selected is not None and path not in selected:
+            continue
+        if commit is None:
+            actual = parquet_descriptor(path)
+        else:
+            key = f"{name}/{path.name}"
+            actual = dict(sha256=commit.files[key], schema_hash=commit.schema_hashes[key],
+                          row_count=commit.row_counts[key])
+        if any(item[key] != value for key, value in actual.items()):
+            raise RuntimeIntegrityError(f"模型 Runtime 输入表发生漂移: {name}/{path.name}")
+
+
+def verify_table_files(paths, name, metadata, *, selected=None):
+    root = paths[0].parent.parent
+    if has_verified_table_records(root, name, metadata):
+        return
+    binding = _table_binding(root)
+    validate_table_declaration(metadata, name, paths, selected=selected,
+                               commit=binding.commit if binding else None)
 
 
 @dataclass
@@ -33,21 +82,10 @@ def register_produced_tables(session, root, commit):
     if typed_canonical_hash(payload) != metadata.get("artifact_hash"):
         raise RuntimeIntegrityError("生产表证明元数据身份不一致")
     declarations = {}
-    for name, row_count in metadata.get("row_counts", {}).items():
+    for name in metadata.get("row_counts", {}):
         _require_table_files(root, name, commit)
         paths = sorted((root / name).glob("*.parquet"))
-        if not paths or sum(pq.read_metadata(path).num_rows for path in paths) != row_count:
-            raise RuntimeIntegrityError("生产表证明行数不一致")
-        if not isinstance(metadata.get("table_hashes", {}).get(name), str):
-            raise RuntimeIntegrityError("生产表证明缺少逻辑声明")
-        if metadata.get("table_hash_modes", {}).get(name) == "partition-records-v1":
-            descriptors = metadata.get("table_partitions", {}).get(name, ())
-            if ([item["path"] for item in descriptors] != [path.name for path in paths]
-                    or [item["row_count"] for item in descriptors]
-                    != [pq.read_metadata(path).num_rows for path in paths]
-                    or typed_canonical_hash([item["records_hash"] for item in descriptors])
-                    != metadata["table_hashes"][name]):
-                raise RuntimeIntegrityError("生产表证明分区声明不一致")
+        validate_table_declaration(metadata, name, paths, commit=commit)
         declarations[name] = _declaration(metadata, name)
     session.remember("produced_table_input", str(root),
                      (commit, _file_stats(root, commit), declarations))

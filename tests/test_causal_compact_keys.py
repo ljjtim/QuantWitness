@@ -206,6 +206,6 @@ def test_compact_key_batches_keep_core_causal_time_facts(kind):
         for batch in plan.iter_work_items(1):
             trace = CausalReadTrace(plan, batch, source_partition_identities={"bars": {"2026-01": ["actual-content-id"]}})
             list(trace.wrap_input("bars", _source_iter).iter_batches(columns=["value"], batch_size=2))
-            results.append(trace.core_time_facts())
+            results.append(trace.core_time_facts().to_pandas())
         facts.append(pd.concat(results, ignore_index=True))
     pd.testing.assert_frame_equal(facts[0], facts[1])

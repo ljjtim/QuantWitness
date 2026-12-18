@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 import hashlib
 from pathlib import Path
 
@@ -23,6 +24,7 @@ class ProjectOutputRoot(type(Path())):
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
+    @timed("encode")
     def write_batches(self, *, port, artifact_type, relative_path, schema, batches):
         import pyarrow as pa
         import pyarrow.parquet as pq

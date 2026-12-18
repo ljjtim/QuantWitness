@@ -1,4 +1,4 @@
-"""日频因果最终分区首写即保留metadata，记录身份与原格式一致。"""
+"""日频因果分区直接沿用已挂载核心时间的完整文件。"""
 import json
 from types import SimpleNamespace as NS
 
@@ -8,42 +8,9 @@ import pyarrow.parquet as pq
 import pytest
 
 from research_pipeline.runtime.project_causal_execution import _write_daily_causal_artifact
-from research_pipeline.runtime.walk_forward_model_execution import _write_partitioned_artifact
+from research_pipeline.runtime.external_artifact import parquet_descriptor
 from test_project_causal_daily import _daily
 from research_pipeline.platform.project_causal_contract import parse_causal_plan
-
-
-def reference_daily_writer(staging, commits, external, plan, environment):
-    """固定的原两次写入参考，用于同输入差分。"""
-    name = "features" if plan.kind == "feature" else "labels"
-    schemas = []
-
-    def frames():
-        for commit in commits:
-            external.verify(commit.semantic_hash)
-            for relative in commit.files:
-                if relative.endswith(".parquet"):
-                    with pq.ParquetFile(external.objects_root / commit.semantic_hash / relative) as reader:
-                        schemas.append(reader.schema_arrow)
-                        frame = reader.read().to_pandas()
-                    columns = (("observation_time", "available_time", "decision_time", "max_source_observation_time", "max_source_available_time")
-                        if plan.kind == "feature" else ("decision_time", "label_start_time", "label_end_time", "first_actual_observation_time", "last_actual_observation_time", "available_time"))
-                    for column in columns:
-                        if column in frame:
-                            frame[column] = pd.to_datetime(frame[column], utc=True, errors="raise")
-                    yield frame
-
-    _write_partitioned_artifact(staging, partitioned_tables={name: frames()}, tables=lambda: {}, status="pass",
-        extra={"contract_version": "project-causal-daily-v1", "semantics_hash": environment.semantics.semantics_hash,
-               "causal_plan": plan.to_dict()})
-    for index, source in enumerate(schemas):
-        if b"research_pipeline_causal_lineage" not in (source.metadata or {}):
-            continue
-        path = staging / name / f"part-{index:05d}.parquet"
-        table = pq.ParquetFile(path).read()
-        fields = [field.with_metadata(source.field(field.name).metadata) for field in table.schema]
-        schema = pa.schema(fields, metadata={**(table.schema.metadata or {}), **(source.metadata or {})})
-        pq.write_table(table.cast(schema), path)
 
 
 def daily_inputs(root, kind, *, parts=3, rows=128, lineage=True):
@@ -81,8 +48,6 @@ def daily_inputs(root, kind, *, parts=3, rows=128, lineage=True):
 @pytest.mark.parametrize("lineage", [False, True])
 def test_daily_single_write_matches_records_schema_metadata_and_manifest(tmp_path, monkeypatch, kind, lineage):
     inputs = daily_inputs(tmp_path / "source", kind, lineage=lineage)
-    reference = tmp_path / "reference"
-    reference_daily_writer(reference, *inputs)
     target = tmp_path / "target"
     writes, output_reads = [], []
     original_write, original_open = pq.write_table, pq.ParquetFile
@@ -99,10 +64,10 @@ def test_daily_single_write_matches_records_schema_metadata_and_manifest(tmp_pat
     monkeypatch.setattr(pq, "write_table", record_write)
     monkeypatch.setattr(pq, "ParquetFile", record_open)
     _write_daily_causal_artifact(target, *inputs)
-    assert len(writes) == 3 and not output_reads
-    assert json.loads((target / "artifact-metadata.json").read_text()) == json.loads((reference / "artifact-metadata.json").read_text())
-    for path in reference.rglob("*.parquet"):
-        expected = original_open(path).read()
-        actual = original_open(target / path.relative_to(reference)).read()
-        assert expected.equals(actual, check_metadata=True)
-        assert expected.schema.equals(actual.schema, check_metadata=True)
+    assert not writes and not output_reads
+    metadata = json.loads((target / "artifact-metadata.json").read_text())
+    name = "features" if kind == "feature" else "labels"
+    for index, part in enumerate(metadata["table_partitions"][name]):
+        path = target / name / part["path"]
+        assert path.read_bytes() == (tmp_path / "source" / str(index) / "values.parquet").read_bytes()
+        assert parquet_descriptor(path) == part

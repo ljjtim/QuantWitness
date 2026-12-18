@@ -199,9 +199,7 @@ def test_observe_factor_publication_rejects_catalog_body_drift(monkeypatch):
         )
 
 
-def test_compute_code_hash_is_authenticated_by_the_database_manifest(
-    tmp_path: Path,
-):
+def _audit_files(tmp_path: Path):
     identity = {
         "source_identity_hash": "1" * 64,
         "catalog_hash": CATALOG_HASH,
@@ -231,6 +229,11 @@ def test_compute_code_hash_is_authenticated_by_the_database_manifest(
         canonical_json(audit_identity).encode("utf-8")
     ).hexdigest()
 
+    return payloads, manifest_hash
+
+
+def test_compute_code_hash_is_authenticated_by_the_database_manifest(tmp_path):
+    payloads, manifest_hash = _audit_files(tmp_path)
     assert publication_module._read_compute_code_hash(
         tmp_path,
         expected_manifest_hash=manifest_hash,
@@ -355,3 +358,102 @@ def test_factor_daily_plan_is_exclusive_until_the_next_consumer_session():
     assert plan.bind_consumer_time(date(2026, 9, 10)).plan_hash != (
         plan.bind_consumer_time(date(2026, 9, 11)).plan_hash
     )
+
+
+def test_proof_reuse_is_bound_to_live_lease_and_actual_bytes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import os
+
+    from research_pipeline.data_plane import direct_sources as direct
+    from research_pipeline.data_plane.verification_lifecycle import activate_artifact_verification
+    from research_pipeline.runtime.project_causal_worker import CausalArchiveReaders
+
+    _, manifest = _audit_files(tmp_path)
+    active = []
+    parsed = []
+    mixed = False
+    revision = "3" * 64
+
+    class Connection(_Connection):
+        def execute(self, sql, parameters=None):
+            result = super().execute(sql, parameters)
+            if "FROM factor_compute_run" in sql:
+                result.one = (*result.one[:3], manifest, "validated", str(tmp_path))
+            if "FROM factor_storage_state" in sql:
+                if "count(*)" in sql:
+                    result.one = (int(mixed),)
+                else:
+                    result.one = (result.one[0], revision, *result.one[2:])
+            return result
+
+    @contextmanager
+    def lease(path):
+        handle = SimpleNamespace(database_path=path, acquired=True)
+        active.append(handle)
+        try:
+            yield handle
+        finally:
+            handle.acquired = False
+            active.remove(handle)
+
+    @contextmanager
+    def connect(path):
+        assert active[0].acquired
+        with Connection() as db:
+            active.append(db)
+            try:
+                yield db
+            finally:
+                active.remove(db)
+
+    read = publication_module._read_compute_code_hash
+
+    def parse(*args, **kwargs):
+        parsed.append(kwargs["proof"])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(direct, "FactorReadLease", lease)
+    monkeypatch.setattr(direct, "open_direct_connection", connect)
+    monkeypatch.setattr(publication_module, "_read_compute_code_hash", parse)
+    monkeypatch.setattr(publication_module, "_require_catalog_relations", lambda *a, **kw: _evidence())
+    database = tmp_path / "factor.duckdb"
+    readers = CausalArchiveReaders()
+    session = readers.verification.direct_reads
+
+    def observe(scan=True):
+        with direct._direct_read(database, True, scan=scan) as (db, proof):
+            return publication_module.observe_factor_publication(
+                database, storage_table="alpha101_daily", acquire_lease=False, connection=db, _proof=proof)
+
+    try:
+        with activate_artifact_verification(readers.verification):
+            with session.work_item():
+                expected = observe(False)
+                assert observe() == observe() == expected
+                assert len(parsed) == 1
+                mixed = True
+                with pytest.raises(SnapshotIntegrityError, match="混用"):
+                    observe()
+                mixed = False
+                audit = tmp_path / "audit_report.json"
+                original = audit.read_bytes()
+                stat = audit.stat()
+                audit.write_bytes(original.replace(b"pass", b"fail"))
+                os.utime(audit, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                with pytest.raises(SnapshotIntegrityError, match="审计文件发生变化"):
+                    observe()
+                audit.write_bytes(original)
+            assert not active
+            with pytest.raises(SnapshotIntegrityError, match="身份"):
+                with session.work_item():
+                    revision = "7" * 64
+                    with direct._direct_read(database, True, scan=True) as (db, proof):
+                        with pytest.raises(SnapshotIntegrityError, match="租约"):
+                            publication_module.observe_factor_publication(
+                                database, storage_table="alpha101_daily", acquire_lease=False,
+                                connection=db, _proof=parsed[0])
+                        publication_module.require_factor_publication_unchanged(
+                            expected, database, storage_table="alpha101_daily", connection=db, proof=proof)
+            assert len(parsed) == 2 and not active
+    finally:
+        readers.close()

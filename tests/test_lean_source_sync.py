@@ -288,11 +288,15 @@ def test_run_entry_synchronizes_before_prepare_and_stops_on_failure(tmp_path, sy
     (integration / "sync_installation.py").write_text(
         "from pathlib import Path\nimport sys\n"
         "Path(__file__).with_name('sync-called').write_text('yes')\n"
+        "print('{}')\n"
         f"sys.exit({sync_exit})\n", encoding="utf-8")
     (integration / "accept.py").write_text(
         "from pathlib import Path\nimport sys,json,os\n"
         "assert Path(__file__).with_name('sync-called').is_file()\n"
         "assert os.environ.get('QUANTWITNESS_STRICT_AUDIT') == '1'\n"
+        "out=Path(sys.argv[sys.argv.index('--output')+1])\nout.mkdir()\n"
+        "(out/'acceptance-timing.json').write_text(json.dumps(dict(status='pass')))\n"
+        "print('第三方提示')\nprint('{}')\n"
         "Path(__file__).with_name('accepted.json').write_text(json.dumps(sys.argv))\n", encoding="utf-8")
     completed = subprocess.run([
         "pwsh", "-NoProfile", "-File", str(integration / "run.ps1"),
@@ -306,4 +310,5 @@ def test_run_entry_synchronizes_before_prepare_and_stops_on_failure(tmp_path, sy
         assert not accepted.exists()
     else:
         assert completed.returncode == 0, completed.stderr
+        assert json.loads(completed.stdout) == {"status": "pass"}
         assert "--refresh-runtime" in json.loads(accepted.read_text())

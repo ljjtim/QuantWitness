@@ -24,7 +24,7 @@ from .graph import DagSpec
 
 
 AUDIT_ENVIRONMENT_VERSION = "research-audit-environment-v2"
-CACHE_COMPATIBILITY_VERSION = "research-cache-compatibility-v1"
+CACHE_COMPATIBILITY_VERSION = "research-cache-compatibility-v2"
 EXECUTION_IDENTITY_VERSION = "research-execution-identity-v2"
 IDENTITY_VERSION = EXECUTION_IDENTITY_VERSION
 _ENVIRONMENT_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")

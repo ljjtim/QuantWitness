@@ -1,6 +1,7 @@
 """表格与序列模型共用的日频输入事实、矩阵和异常。"""
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from typing import Sequence
 
 import numpy as np
@@ -84,6 +85,21 @@ def assemble_daily_feature_context(features: pd.DataFrame) -> tuple[pd.DataFrame
     return wide.merge(feature_meta, on=keys, validate="one_to_one"), feature_columns
 
 
+@timed("lineage")
+def _vector_lineage(values: pd.Series) -> np.ndarray:
+    """按原映射的字符串去重，保留 pandas 对缺失值和分类列的处理。"""
+    cache = {}
+
+    def digest(value):
+        key = str(value)
+        if key not in cache:
+            cache[key] = typed_canonical_hash([key])
+        return cache[key]
+
+    return values.map(digest).to_numpy()
+
+
+@timed("wide")
 def _assemble_vector_feature_context(features):
     """固定命名向量直接成为宽表，缺数值留给冻结infer处理器。"""
     names = features.attrs["model_feature_value_names"]
@@ -115,7 +131,7 @@ def _assemble_vector_feature_context(features):
     result = frame.loc[:, keys + ["observation_time"]].reset_index(drop=True)
     result["feature_available_time"] = frame.available_time.to_numpy()
     result["feature_count"] = len(names)
-    result["feature_lineage_hash"] = frame.lineage_hash.map(lambda value: typed_canonical_hash([str(value)])).to_numpy()
+    result["feature_lineage_hash"] = _vector_lineage(frame.lineage_hash)
     result = pd.concat([result, pd.DataFrame(values, columns=columns)], axis=1)
     return result, tuple(sorted(columns))
 

@@ -284,7 +284,7 @@ lineage 保存，继承状态禁止改换规则或日历。正式因果读取器
 绑定当前 `ResearchSemantics`、表内容和完整因果计划。每个键批单独保存为 Parquet。用于机器学习的 Label 键批须保持单一 `label_end_time` 与 `horizon_sessions`，使开发区
 读取可在物理行组边界排除 holdout。
 
-日期行键在计划中采用 ISO 字符串。Arrow 输出允许采用 date 类型。核心按输出 schema 对齐后，附加逐行时间事实。
+日期行键在计划中采用 ISO 字符串。Arrow 输出允许采用 date 类型。核心按输出 schema 对齐后，附加逐行时间事实。核心在键批内直接生成 Arrow 列，使用 `causal-facts-v2` 传递。扩展只提交业务值和行键。日频正式表在挂载时统一为 UTC，保留时间单位和每个分区自己的来源证据。
 
 日频模型工件统一使用带 UTC 时区的时间戳。时间戳覆盖观察、决定、标签区间和可见时间，并保留同一实际时刻。项目仍禁止填写
 `CORE_FEATURE_TIME_COLUMNS` 或 `CORE_LABEL_TIME_COLUMNS` 中的核心列。

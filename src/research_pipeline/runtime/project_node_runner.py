@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 import json
 import shutil
 import time
@@ -80,6 +81,7 @@ class ProjectNodeRunner:
             spec.operator_version,
         )
 
+    @timed("dispatch")
     def execute_project_node(
         self,
         *,
@@ -169,6 +171,7 @@ class ProjectNodeRunner:
                 )
         return RuntimeNodeOutputs(values)
 
+    @timed("dispatch")
     def execute_partitioned_project_node(
         self,
         *,

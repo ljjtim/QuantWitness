@@ -25,14 +25,20 @@ def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args)
             if (not isinstance(scope, DateRangeV1) or scope.start.isoformat() > rule["first_observation"]
                     or scope.end.isoformat() < rule["last_observation"]):
                 raise ValueError("排程来源请求须覆盖完整观察范围")
-            _validate_daily_source({"daily_time": plan["sources"][0]["daily_time"],
+            # 独立成分请求可以不在输出端口里，此时只借用公共日历。
+            daily = next((s["daily_time"] for s in plan["sources"] if s["request_id"] == key), None)
+            if daily is None:
+                daily = {**next(iter(plan["sources"]))["daily_time"], "rule": "next_session_open"}
+            if daily["rule"] != "next_session_open" or source.factor_publication is not None:
+                raise ValueError("排程键须为非因子、次日开盘可见的请求")
+            _validate_daily_source({"daily_time": daily,
                                     "observation_column": source.event_time_field,
                                     "available_column": source.event_time_field}, source)
         for key in sorted(requests - keys_by_request.keys()):
             source = admitted[key]
             if (source.query.purpose != QueryPurpose.FEATURE
                     or source.temporal_selection.requires_consumer_binding or source.query.limit is not None
-                    or not source.instrument_field or source.factor_publication is not None):
+                    or not source.instrument_field):
                 raise ValueError("排程键须来自完整的下一交易日开盘可见日频证券请求")
             columns = [source.event_time_field, source.instrument_field]
             if not set(columns) <= set(source.query.field_ids):
@@ -54,7 +60,7 @@ def bind_daily_schedules(recipe, admitted, budgets, estimates, *, archive, args)
                     keys_by_request[key] = collect_schedule_keys(batches, budgets[key].memory_bytes)
                 if _database_fingerprint(path) != before:
                     raise ValueError("日频排程准备期间来源发生变化")
-                facts = {"database": str(path), **before}
+                facts = {"source_location": str(path), **before}
                 if databases.setdefault(source.source_profile, facts) != facts:
                     raise ValueError("日频排程准备期间来源发生变化")
         frozen = freeze_schedule(plan, keys_by_request)
@@ -76,5 +82,5 @@ def verify_schedule_sources(recipe, args):
         paths = _source_database_map(data_db=args.data_db, source_db=getattr(args, "source_db", ()))
         for profile, facts in sources.items():
             path = paths.get(profile)
-            if path is None or {"database": str(path), **_database_fingerprint(path)} != facts:
+            if path is None or {"source_location": str(path), **_database_fingerprint(path)} != facts:
                 raise ValueError("日频排程冻结来源已改变，须重新准入")

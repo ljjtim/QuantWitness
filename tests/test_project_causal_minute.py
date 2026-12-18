@@ -155,7 +155,7 @@ def test_real_causal_worker_consumes_two_month_minute_streams(tmp_path):
     )
     rows = pq.ParquetFile(result.outputs[0].path).read().to_pylist()
     assert [row["value"] for row in rows] == [720.0, 720.0]
-    assert len(result.causal_facts["records"]) == 2
+    assert len(result.causal_facts["table"]) == 2
     assert {row["partition_id"] for row in result.causal_facts["lineage"]} == {"2023-01", "2023-02"}
 
 

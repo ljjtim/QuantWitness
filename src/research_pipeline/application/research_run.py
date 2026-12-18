@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+from research_pipeline.platform.stage_timing import timed
 from research_pipeline.platform.directory_watch import project_bundle_check_scope
 
 from argparse import Namespace
@@ -69,6 +70,7 @@ from .command_suggestion import command_suggestion
 from .runtime_options import RuntimeOptions
 
 
+@timed("other")
 def _execute(args, *, prepared_plan=None, runtime_options: RuntimeOptions | None = None) -> dict[str, object]:
     if runtime_options is None:
         return _execute_operator_graph(args, prepared_plan=prepared_plan)
@@ -241,6 +243,7 @@ def _execute_owned_operator_graph(
     return completion
 
 
+@timed("publish")
 def _finalize_operator_graph_result(
     *,
     args,

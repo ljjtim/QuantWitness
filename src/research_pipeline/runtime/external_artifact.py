@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
 import json
@@ -26,10 +29,41 @@ from research_pipeline.platform.causal_time import (
     CORE_FEATURE_TIME_COLUMNS,
     CORE_LABEL_TIME_COLUMNS,
     attach_core_time_facts_arrow,
+    daily_time_keys,
 )
 
 from .contracts import ArtifactRef
 from .errors import RuntimeIntegrityError
+
+_staging_files = ContextVar("staging_files", default=None)
+
+
+@contextmanager
+def core_parquet_handoff(root):
+    """仅核心写者和紧接着的提交共享本次真实文件验收。"""
+    token = _staging_files.set((Path(root).resolve(), {}))
+    try:
+        yield
+    finally:
+        _staging_files.reset(token)
+
+
+@timed("verify")
+def parquet_descriptor(path, *, produced=False):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    try:
+        digest = file_sha256(path)
+        footer = pq.read_metadata(path)
+        schema = typed_canonical_hash({"schema": str(footer.schema.to_arrow_schema())})
+    except (OSError, pa.ArrowException) as exc:
+        raise RuntimeIntegrityError(f"ExternalArtifactCommit Parquet 无法读取: {path.name}") from exc
+    result = dict(path=path.name, sha256=digest, schema_hash=schema, row_count=footer.num_rows)
+    scope = _staging_files.get()
+    if produced and scope and path.resolve().is_relative_to(scope[0]):
+        scope[1][path.resolve()] = (path.stat(), result.copy())
+    return result
 
 
 EXTERNAL_ARTIFACT_COMMIT_VERSION = "research-external-artifact-commit-v2"
@@ -233,6 +267,7 @@ class ExternalArtifactStore:
         external_staging_started(staging)
         return staging
 
+    @timed("commit")
     def import_verified(
         self,
         source_store: "ExternalArtifactStore",
@@ -265,6 +300,7 @@ class ExternalArtifactStore:
             raise RuntimeIntegrityError("child external artifact 导入后身份漂移")
         return imported
 
+    @timed("commit")
     def commit(
         self,
         staging_root: str | Path,
@@ -383,6 +419,7 @@ class ExternalArtifactStore:
         return None if links else tuple(files)
 
     @staticmethod
+    @timed("attach")
     def _apply_project_causal_time_boundary(
         payload_paths: tuple[tuple[str, Path], ...],
         artifact_type: str,
@@ -431,6 +468,20 @@ class ExternalArtifactStore:
                 metadata[_CAUSAL_LINEAGE_METADATA_KEY] = canonical_json(
                     list(causal_lineage)
                 ).encode("utf-8")
+            daily_keys = daily_time_keys(artifact_type == "research.feature-set.v1")
+            if set(key_columns) == set(daily_keys) and pa.types.is_date(table["observation_session"].type):
+                # 日频工件按 UTC 封存，保留时间单位与字段元数据，最终汇集只复制分区。
+                for name in ("observation_time", "available_time", "label_start_time", "label_end_time"):
+                    if name not in table.column_names:
+                        continue
+                    position = table.schema.get_field_index(name)
+                    field = table.schema.field(position)
+                    if pa.types.is_timestamp(field.type) and field.type.tz == "UTC":
+                        continue
+                    unit = field.type.unit if pa.types.is_timestamp(field.type) else "ns"
+                    dtype = pa.timestamp(unit, tz="UTC")
+                    table = table.set_column(position, field.with_type(dtype), table[name].cast(dtype))
+                    metadata.pop(b"pandas", None)
             if causal_lineage and any(fact.get("daily_time") is not None for fact in causal_lineage):
                 index = table.schema.get_field_index("decision_time")
                 field = table.schema.field(index).with_metadata({
@@ -443,6 +494,7 @@ class ExternalArtifactStore:
         except Exception as exc:
             raise RuntimeIntegrityError("项目扩展核心时间上下文合并失败") from exc
 
+    @timed("verify")
     def verify(self, artifact_key: str) -> ExternalArtifactCommit:
         target = (self.objects_root / artifact_key).resolve()
         if self.verification_session is None:
@@ -566,8 +618,8 @@ class ExternalArtifactStore:
         exclude_root_control_files: bool,
         payload_paths: tuple[tuple[str, Path], ...] | None = None,
     ) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
+        scope = _staging_files.get()
+        proofs = scope[1] if scope and root.resolve() == scope[0] and not strict_audit_enabled() else {}
 
         paths = payload_paths
         if paths is None:
@@ -578,16 +630,14 @@ class ExternalArtifactStore:
         schemas: dict[str, str] = {}
         rows: dict[str, int] = {}
         for relative, path in paths:
-            files[relative] = file_sha256(path)
-            if path.suffix.lower() == ".parquet":
-                try:
-                    metadata = pq.read_metadata(path)
-                except (OSError, pa.ArrowException) as exc:
-                    raise RuntimeIntegrityError(
-                        f"ExternalArtifactCommit Parquet 无法读取: {relative}"
-                    ) from exc
-                schemas[relative] = typed_canonical_hash({"schema": str(metadata.schema.to_arrow_schema())})
-                rows[relative] = metadata.num_rows
+            if path.suffix.lower() != ".parquet":
+                files[relative] = file_sha256(path)
+                continue
+            proof = proofs.pop(path.resolve(), None) if proofs else None
+            item = proof[1] if proof and proof[0] == path.stat() else parquet_descriptor(path)
+            files[relative] = item["sha256"]
+            schemas[relative] = item["schema_hash"]
+            rows[relative] = item["row_count"]
         if not files:
             raise RuntimeIntegrityError("ExternalArtifactCommit 不能提交空目录")
         return dict(sorted(files.items())), dict(sorted(schemas.items())), dict(sorted(rows.items()))

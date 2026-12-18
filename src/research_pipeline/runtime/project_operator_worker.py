@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import stage, timed
 import argparse
 import ctypes
 import importlib.metadata
@@ -223,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     return _execute_task(args, windows_job_bound=windows_job_bound)
 
 
+@timed("worker")
 def _execute_task(args, *, session=None, windows_job_bound=True):
     attempt_root = Path(args.attempt_root).resolve(strict=True)
     task_path = Path(args.task).resolve(strict=True)
@@ -288,7 +290,8 @@ def _execute_task(args, *, session=None, windows_job_bound=True):
         else:
             if "causal_plan" in context.parameters:
                 raise ValueError("project_causal_context_missing")
-            raw_commits = entry(context, inputs, output_root)
+            with stage("compute"):
+                raw_commits = entry(context, inputs, output_root)
         if session is not None:
             import psutil
             if any(child.is_running() for child in psutil.Process().children(recursive=True)):
