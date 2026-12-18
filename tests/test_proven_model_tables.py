@@ -13,7 +13,7 @@ from research_pipeline.data_plane.verification_lifecycle import (
 from research_pipeline.platform import canonical_json, typed_canonical_hash
 from research_pipeline.runtime.dag_parallel import _VerificationProxy, encode_transport
 from research_pipeline.runtime.errors import RuntimeIntegrityError
-from research_pipeline.runtime.external_artifact import ExternalArtifactStore
+from research_pipeline.runtime.external_artifact import ExternalArtifactStore, parquet_descriptor
 from research_pipeline.runtime.logical_table_verification import (
     bind_verified_table_input, register_produced_tables, verify_table_records,
     verified_table_descriptor,
@@ -25,8 +25,11 @@ def source(tmp_path, session, *, rows=2):
     staging = store.prepare()
     (staging / 'samples').mkdir()
     pq.write_table(pa.table({'value': [1., 2.]}), staging / 'samples/part-00000.parquet')
+    items = [parquet_descriptor(staging / 'samples/part-00000.parquet')]
     metadata = {'row_counts': {'samples': rows},
-                'table_hashes': {'samples': typed_canonical_hash([{'value': 1.}, {'value': 2.}])}}
+                'table_partitions': {'samples': items},
+                'table_hash_modes': {'samples': 'parquet-files-v1'},
+                'table_hashes': {'samples': typed_canonical_hash(items)}}
     metadata['artifact_hash'] = typed_canonical_hash(metadata)
     (staging / 'artifact-metadata.json').write_text(canonical_json(metadata), encoding='utf8')
     commit = store.commit(staging, artifact_name='splits', artifact_type='research.model-split-manifest.v2')
@@ -90,7 +93,7 @@ def test_produced_fact_cannot_hide_changed_source_or_declaration(tmp_path, spawn
 def test_production_registration_checks_footer_rows_and_current_run_files(tmp_path):
     session = RunScopedArtifactVerification('producer')
     root, commit, _ = source(tmp_path, session, rows=3)
-    with pytest.raises(RuntimeIntegrityError, match='行数'):
+    with pytest.raises(RuntimeIntegrityError, match='分区声明'):
         register_produced_tables(session, root, commit)
     assert session.lookup('produced_table_input', str(root)) is None
     with pytest.raises(RuntimeIntegrityError, match='文件完整验收'):
@@ -107,16 +110,15 @@ def test_partition_proof_binds_order_hash_and_footer_rows(tmp_path, change):
     for index in range(2):
         name = f'part-{index:05d}.parquet'
         pq.write_table(pa.table({'value': [float(index)]}), staging / 'samples' / name)
-        descriptors.append({'path': name, 'row_count': 1,
-                            'records_hash': typed_canonical_hash([{'value': float(index)}])})
+        descriptors.append(parquet_descriptor(staging / 'samples' / name))
     metadata = {'row_counts': {'samples': 2},
-                'table_hash_modes': {'samples': 'partition-records-v1'},
-                'table_hashes': {'samples': typed_canonical_hash([x['records_hash'] for x in descriptors])},
+                'table_hash_modes': {'samples': 'parquet-files-v1'},
+                'table_hashes': {'samples': typed_canonical_hash(descriptors)},
                 'table_partitions': {'samples': descriptors}}
     if change == 'order':
         descriptors.reverse()
     elif change == 'hash':
-        descriptors[0]['records_hash'] = '0' * 64
+        descriptors[0]['sha256'] = '0' * 64
     elif change == 'rows':
         descriptors[0]['row_count'] = 2
     metadata['artifact_hash'] = typed_canonical_hash(metadata)
@@ -200,12 +202,13 @@ def test_all_model_table_consumers_use_facts_without_skipping_batches(tmp_path, 
     metadata = execution._read_artifact_metadata(root)
     if proven:
         register_produced_tables(session, root, commit)
-    original = execution.typed_canonical_hash_streamed
-    calls = []
-    def hash_records(records):
-        calls.append(True)
-        return original(records)
-    monkeypatch.setattr(execution, 'typed_canonical_hash_streamed', hash_records)
+    from research_pipeline.runtime import logical_table_verification, model_artifact_io
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("已提交的文件不得重算文件摘要或记录摘要")
+
+    monkeypatch.setattr(logical_table_verification, 'parquet_descriptor', forbidden)
+    monkeypatch.setattr(model_artifact_io, '_records', forbidden)
     with activate_artifact_verification(session):
         bind_verified_table_input(root, commit)
         budget = PandasFrameBudget(1024**3)
@@ -223,4 +226,3 @@ def test_all_model_table_consumers_use_facts_without_skipping_batches(tmp_path, 
         parts = [part.copy() for part in execution._iter_table_frames(root, 'samples', frame_budget=budget,
                                                                     fold_role='validation')]
         assert pd.concat(parts).value.tolist() == [1., 2.]
-    assert bool(calls) is not proven

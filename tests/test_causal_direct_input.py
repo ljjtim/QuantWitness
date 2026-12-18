@@ -21,16 +21,17 @@ class Context:
 
 
 class Provider:
-    def __init__(self, temporal=False):
+    def __init__(self, temporal=False, future=8.):
+        self.future = future
         self.manifest = {"admitted_plan_hash": "plan", "temporal_source": temporal}
-        self.plan = SimpleNamespace(plan_hash="plan")
+        self.plan = SimpleNamespace(plan_hash="plan", factor_publication=None)
         self.schema = pa.schema([("date", pa.date32()), ("value", pa.float64())])
         self.calls = []
 
     def iter_batches(self, **kwargs):
         self.calls.append(("ordinary", kwargs))
         table = pa.table({"date": [date(2024, 1, day) for day in (4, 5, 8, 9)],
-                          "value": [4., 5., 8., 9.]})
+                          "value": [4., 5., self.future, self.future + 1]})
         yield from table.select(kwargs["columns"]).to_batches(max_chunksize=kwargs["batch_size"])
 
     def iter_batches_at(self, **kwargs):
@@ -56,8 +57,11 @@ def table_input(tmp_path):
     ("feature", "2024-01-08T09:30:00+08:00", [4., 5.]),
     ("label", "2024-01-08T09:30:00+08:00", [8., 9.]),
 ])
-def test_direct_worker_keeps_daily_visibility_and_label_window(tmp_path, monkeypatch, kind, decision, expected):
-    provider = Provider()
+@pytest.mark.parametrize("future", [8., 1e12])
+def test_direct_worker_keeps_daily_visibility_and_label_window(tmp_path, monkeypatch, kind, decision, expected, future):
+    provider = Provider(future=future)
+    if kind == "label":
+        expected = [future, future + 1]
     monkeypatch.setattr(ArtifactResolver, "resolve", lambda self, reference: provider)
     plan = parse_causal_plan(_daily(kind, decision))
     received = []
@@ -100,6 +104,34 @@ def test_direct_worker_selects_temporal_versions_at_decision(tmp_path, monkeypat
     assert provider.calls[0][0] == "temporal"
     assert provider.calls[0][1]["consumer_time"] == plan.work_items[0].decision_time
     assert pa.Table.from_batches(received)["value"].to_pylist() == [5.]
+
+
+@pytest.mark.parametrize("clock,expected", [("09:29:59", [4.]), ("09:30:00", [4., 5.])])
+def test_direct_published_factor_binds_market_date_before_worker(tmp_path, monkeypatch, clock, expected):
+    provider = Provider(temporal=True)
+    provider.plan.factor_publication = object()
+    monkeypatch.setattr(ArtifactResolver, "resolve", lambda self, reference: provider)
+    original = table_input(tmp_path)
+    decision = f"2024-01-08T{clock}+08:00"
+
+    def entry(context, inputs, output_root):
+        return pa.Table.from_batches(list(inputs[0].iter_batches()))["value"].to_pylist()
+
+    for future in (8., 1e12):
+        def scan(*, plan, consumer_time, columns, **kwargs):
+            assert plan is provider.plan and consumer_time == date(2024, 1, 8)
+            # 即使读取器多给未来日期，项目也只能收到当时已可见的行。
+            table = pa.table({"date": [date(2024, 1, d) for d in (4, 5, 8, 9)],
+                              "value": [4., 5., future, -future]})
+            yield from table.select(columns).to_batches()
+
+        provider.iter_batches_at = scan
+        received, _ = run_causal_entry(entry, Context({}), (original,), None, {
+            "plan": _daily(decision=decision), "inherited_lineage": [],
+            "partition_identities": {"bars": {"2024-01": [ref().source_identity]}},
+            "source_timezones": {"bars": None}, "direct_sources": {"bars": ref().to_dict()},
+        })
+        assert received == expected
 
 
 def test_direct_session_keeps_each_days_values_and_trace(tmp_path, monkeypatch):
@@ -405,3 +437,39 @@ print(json.dumps(values))
     assert child.returncode == 0, child.stderr
     assert json.loads(child.stdout) == [[-10.], [20.]]
     assert not list(tmp_path.rglob("*.parquet"))
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError, KeyboardInterrupt])
+def test_read_anchors_live_only_until_worker_shutdown(tmp_path, monkeypatch, failure):
+    from contextlib import contextmanager, nullcontext
+    from research_pipeline.data_plane import direct_sources as direct
+    from research_pipeline.data_plane.verification_lifecycle import activate_artifact_verification
+
+    opened, active = [], []
+
+    @contextmanager
+    def connect(path):
+        handle = object()
+        active.append(handle)
+        opened.append(handle)
+        try:
+            yield handle
+        finally:
+            active.remove(handle)
+
+    monkeypatch.setattr(direct, "open_direct_connection", connect)
+    readers = CausalArchiveReaders()
+    with pytest.raises(failure) if failure else nullcontext():
+        try:
+            with activate_artifact_verification(readers.verification):
+                for day in range(3):
+                    with readers.verification.direct_reads.work_item():
+                        for scan in (False, True):
+                            with direct._direct_read(tmp_path / "bars", False, scan=scan) as (connection, proof):
+                                assert proof is None and (connection is opened[0]) == (not scan)
+                                if day == 2 and scan and failure:
+                                    raise failure()
+                    assert active == [opened[0]]
+        finally:
+            readers.close()
+    assert len(opened) == 4 and not active

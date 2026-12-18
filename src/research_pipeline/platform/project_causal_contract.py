@@ -154,12 +154,18 @@ class CausalWorkItem:
     window_start: pd.Timestamp
     window_end: pd.Timestamp
     source_partitions: Mapping[str, tuple[str, ...]]
+    source_windows: Mapping[str, tuple[pd.Timestamp, pd.Timestamp]] = field(default_factory=dict)
+
+    def bounds(self, port):
+        return self.source_windows.get(port, (self.window_start, self.window_end))
 
     def to_dict(self) -> dict:
         keys = (self.key_rows.to_dict() if isinstance(self.key_rows, CausalKeyProduct)
                 else {"key_rows": [list(row) for row in self.key_rows]})
         return {**keys, "decision_time": self.decision_time.isoformat(),
                 "window_start": self.window_start.isoformat(), "window_end": self.window_end.isoformat(),
+                **({"source_windows": {port: [a.isoformat(), b.isoformat()]
+                                       for port, (a, b) in self.source_windows.items()}} if self.source_windows else {}),
                 "source_partitions": {port: list(ids) for port, ids in self.source_partitions.items()}}
 
 
@@ -192,6 +198,7 @@ class CausalPlan:
                 or item.window_start != current.window_start
                 or item.window_end != current.window_end
                 or item.source_partitions != current.source_partitions
+                or item.source_windows != current.source_windows
             ):
                 if pending:
                     yield replace(current, key_rows=tuple(pending))
@@ -268,6 +275,8 @@ def parse_causal_plan(raw: object, *, allow_pending_schedule=False) -> CausalPla
     scheduled_days = set()
     for value in data["work_items"]:
         key_fields = {"key_axes", "key_order"} if isinstance(value, Mapping) and "key_axes" in value else {"key_rows"}
+        if isinstance(value, Mapping) and "source_windows" in value:
+            key_fields.add("source_windows")
         item = _fields(value, {
             *key_fields, "decision_time", "window_start", "window_end", "source_partitions",
         }, "causal work item")
@@ -319,7 +328,19 @@ def parse_causal_plan(raw: object, *, allow_pending_schedule=False) -> CausalPla
                 seen_keys.add(key)
                 plain_rows.append(key)
             rows = tuple(plain_rows)
-        work_items.append(CausalWorkItem(rows, decision, start, end, partitions))
+        windows = {}
+        if "source_windows" in item:
+            raw_windows = item["source_windows"]
+            if not isinstance(raw_windows, Mapping) or set(raw_windows) != ports:
+                raise CausalTimeContractError("冻结窗口必须覆盖全部来源端口")
+            for port, pair in raw_windows.items():
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise CausalTimeContractError("来源窗口必须含起止时刻")
+                a, b = map(_time, pair)
+                if not start <= a <= b <= end or (data["kind"] == "label" and b <= decision):
+                    raise CausalTimeContractError("来源窗口超出冻结范围")
+                windows[port] = (a, b)
+        work_items.append(CausalWorkItem(rows, decision, start, end, partitions, windows))
     work_items.sort(key=lambda item: (
         item.decision_time, item.window_start, item.window_end,
         tuple(sorted(item.source_partitions.items())),

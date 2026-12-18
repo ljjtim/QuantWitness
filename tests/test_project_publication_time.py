@@ -83,7 +83,7 @@ def test_actual_causal_delivery_excludes_same_day_and_future_publications(decisi
     assert values == expected
     assert parse_causal_plan(plan.to_dict()) == plan
     if expected:
-        assert trace.core_time_facts().max_source_available_time.max() == pd.Timestamp(decision)
+        assert trace.core_time_facts().to_pandas().max_source_available_time.max() == pd.Timestamp(decision)
 
 
 def admitted_publications():

@@ -56,6 +56,14 @@ def finalize_observations(events_path):
     return attempts
 
 
+def outside_node_seconds(run_seconds, stages):
+    """外层 run 还包括其他节点、监督及正式结果发布。"""
+    outside = run_seconds - sum(stages.values())
+    if outside < 0 or any(value < 0 for value in stages.values()):
+        raise ValueError("LEAN 节点阶段耗时为负或合计超过 run")
+    return outside
+
+
 def result_observations(result, run_root):
     """按正式表绑定定位唯一执行工件，并读取已封存日耗时。"""
     from research_pipeline.platform.lean_contract import LEAN_SCHEMA_IDS, LEAN_RESULT_VERSION
@@ -216,7 +224,8 @@ def execute(args):
         # 节点阶段只用于归因；完整端到端时间不扣除上游节点或封存成本。
         observation=result_observations(result,root/'run')
         record['node_stage_observations']=observation
-        record['run_seconds_outside_recorded_node_stages']=record['stage_seconds']['run']-sum(observation['stage_seconds'].values())
+        record['run_seconds_outside_recorded_node_stages']=outside_node_seconds(
+            record['stage_seconds']['run'], observation['stage_seconds'])
         record['peak_scratch_bytes']=observation.get('runtime_resources',{}).get('peak_scratch_bytes')
         files=logical_bytes=0
         for directory,_,names in os.walk(root):

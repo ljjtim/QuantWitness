@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed_scan
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from functools import lru_cache
@@ -13,8 +14,7 @@ import pyarrow.compute as pc
 
 from research_pipeline.platform.causal_time import (
     CausalTimeContractError,
-    validate_feature_time_facts,
-    validate_label_time_facts,
+    validate_batch_time_facts,
 )
 from research_pipeline.platform.project_causal_contract import (
     CausalPlan, CausalSource, CausalWorkItem, _names, _time,
@@ -38,6 +38,8 @@ class CausalReadTrace:
         if inherited_lineage and plan.state_scope != "carry":
             raise CausalTimeContractError("independent causal work item 不得继承 state")
         for fact in inherited_lineage:
+            if not fact.get("source_partition_ids"):
+                raise CausalTimeContractError("继承状态缺少来源内容身份")
             self._merge(dict(fact))
 
     def _merge(self, fact: dict) -> None:
@@ -58,7 +60,8 @@ class CausalReadTrace:
         first, last, available = (_time(fact.get(name)) for name in (
             "first_observation_time", "last_observation_time", "available_time",
         ))
-        if first < self.item.window_start or last > self.item.window_end or first > last:
+        start, end = self.item.bounds(source.port)
+        if first < start or last > end or first > last:
             raise CausalTimeContractError("causal state/交付 lineage 超出当前窗口")
         if available < last:
             raise CausalTimeContractError("causal 源可见时间早于实际观测")
@@ -108,7 +111,7 @@ class CausalReadTrace:
                       **({"delivered_dates": list(fact["delivered_dates"])} if "delivered_dates" in fact else {})}
                      for _, fact in sorted(self._facts.items()))
 
-    def core_time_facts(self) -> pd.DataFrame:
+    def core_time_facts(self) -> pa.Table:
         if not self._facts:
             raise CausalTimeContractError("缺少实际 delivered-row trace 或 inherited state lineage")
         facts = tuple(self._facts.values())
@@ -125,9 +128,33 @@ class CausalReadTrace:
                 "last_actual_observation_time": max(_time(fact["last_observation_time"]) for fact in facts),
                 "available_time": max(_time(fact["available_time"]) for fact in facts),
             })
-        result = pd.DataFrame([{**dict(zip(self.plan.key_columns, key)), **common} for key in self.item.key_rows])
-        (validate_feature_time_facts if self.plan.kind == "feature" else validate_label_time_facts)(result)
-        return result
+        validate_batch_time_facts(common, is_feature=self.plan.kind == "feature")
+        rows = self.item.key_rows
+        if not rows:
+            raise CausalTimeContractError("因果时间事实键批不能为空")
+        columns = {name: _key_array(values) for name, values in zip(self.plan.key_columns, zip(*rows))}
+        if ("observation_session" in columns and pa.types.is_string(columns["observation_session"].type)
+                and pc.all(pc.match_substring_regex(columns["observation_session"], r"^\d{4}-\d\d-\d\d$")).as_py()):
+            columns["observation_session"] = pc.cast(columns["observation_session"], pa.date32())
+        for name, value in common.items():
+            if name == "source_partition_ids":
+                scalar = pa.scalar(value, type=pa.list_(pa.string()))
+            else:
+                scalar = pa.scalar(value.value, type=pa.timestamp("ns", tz="UTC"))
+            columns[name] = pa.repeat(scalar, len(rows))
+        return pa.table(columns)
+
+
+def _key_array(values):
+    # 同列混合 JSON 类型分支保存，避免大整数自动转浮点丢失精度。
+    kinds = set(map(type, values))
+    if len(kinds) == 1:
+        return pa.array(values)
+    fields = ((str, pa.string()), (int, pa.int64()), (float, pa.float64()), (bool, pa.bool_()))
+    return pa.StructArray.from_arrays(
+        [pa.array([v if type(v) is kind else None for v in values], type=dtype)
+         for kind, dtype in fields], names=[kind.__name__ for kind, _ in fields],
+    )
 
 
 class RestrictedCausalInput:
@@ -143,6 +170,7 @@ class RestrictedCausalInput:
         """沿用普通项目输入的端口选择方式，不暴露底层来源路径。"""
         return self.__source.port
 
+    @timed_scan
     def iter_batches(self, *, columns: Sequence[str] | None = None, batch_size: int = 8192,
                      window_start: object = None, window_end: object = None,
                      partition_ids: Sequence[str] | None = None) -> Iterator[pa.RecordBatch]:
@@ -152,8 +180,9 @@ class RestrictedCausalInput:
             raise CausalTimeContractError("causal 请求了未允许源列")
         if type(batch_size) is not int or not 0 < batch_size <= 65_536:
             raise CausalTimeContractError("causal batch_size 必须介于 1 和 65536")
-        if ((window_start is not None and _time(window_start) != trace.item.window_start)
-                or (window_end is not None and _time(window_end) != trace.item.window_end)):
+        start, end = trace.item.bounds(source.port)
+        if ((window_start is not None and _time(window_start) != start)
+                or (window_end is not None and _time(window_end) != end)):
             raise CausalTimeContractError("causal iterator 请求超出冻结窗口")
         partitions = trace.item.source_partitions[source.port]
         if partition_ids is not None:
@@ -186,7 +215,7 @@ class RestrictedCausalInput:
                     available = frame[source.available_column].map(_time)
                 else:
                     observations, available = daily_source_times(dates, source.daily_time)
-            in_window = (observations >= trace.item.window_start) & (observations <= trace.item.window_end)
+            in_window = (observations >= start) & (observations <= end)
             if trace.plan.kind == "feature":
                 in_window &= available <= trace.item.decision_time
             else:

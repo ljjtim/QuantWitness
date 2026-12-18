@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from contextlib import nullcontext
 from datetime import date
 import hashlib
@@ -26,6 +27,18 @@ FACTOR_AVAILABILITY_POLICY_REF = "available.factor_publication.v1"
 FACTOR_REVISION_POLICY_REF = "revision.factor_publication.v1"
 
 
+def _check_missing_evidence(path, expected):
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+    except OSError as exc:
+        raise SnapshotIntegrityError("自定义因子缺失审计文件不可读") from exc
+    if digest.hexdigest() != expected:
+        raise SnapshotIntegrityError("自定义因子缺失审计文件身份不一致")
+
+
 def _read_compute_code_hash(
     staging_path: object,
     *,
@@ -33,6 +46,7 @@ def _read_compute_code_hash(
     source_database_identity: str,
     catalog_hash: str,
     code_commit: str,
+    proof=None,
 ) -> str:
     audit_root = Path(str(staging_path)).resolve()
     if not audit_root.is_dir():
@@ -43,8 +57,11 @@ def _read_compute_code_hash(
         if not path.is_file():
             raise SnapshotIntegrityError(f"因子计算审计文件缺失: {name}")
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            content = path.read_bytes()
+            if proof is not None:
+                proof.files[path] = content
+            return json.loads(content.decode("utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise SnapshotIntegrityError(f"因子计算审计文件无法读取: {name}") from exc
 
     expected_manifest = read_json("expected_manifest.json")
@@ -53,13 +70,17 @@ def _read_compute_code_hash(
     audit_report = read_json("audit_report.json")
     compute_evidence = read_json("compute_evidence.json")
     storage_manifest_path = audit_root / "storage_manifest.json"
+    if proof is not None:
+        proof.files[storage_manifest_path] = None
     storage_manifest = (
         read_json("storage_manifest.json")
         if storage_manifest_path.is_file()
         else None
     )
     if (
-        not isinstance(work_manifest, dict)
+        not isinstance(audit_report, dict)
+        or (storage_manifest is not None and not isinstance(storage_manifest, dict))
+        or not isinstance(work_manifest, dict)
         or set(work_manifest) != {"tables"}
         or not isinstance(next_manifest, dict)
         or set(next_manifest) != {"tables"}
@@ -74,14 +95,9 @@ def _read_compute_code_hash(
         ):
             raise SnapshotIntegrityError("自定义因子缺失审计schema不匹配")
         evidence_path = audit_root / str(missing_evidence["path"])
-        if not evidence_path.is_file():
-            raise SnapshotIntegrityError("自定义因子缺失审计文件不存在")
-        digest = hashlib.sha256()
-        with evidence_path.open("rb") as handle:
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        if digest.hexdigest() != missing_evidence["sha256"]:
-            raise SnapshotIntegrityError("自定义因子缺失审计文件身份不一致")
+        _check_missing_evidence(evidence_path, missing_evidence["sha256"])
+        if proof is not None:
+            proof.missing_evidence = evidence_path, missing_evidence["sha256"]
     audit_identity = {
         "expected_manifest": expected_manifest,
         "work_manifest": work_manifest["tables"],
@@ -92,15 +108,11 @@ def _read_compute_code_hash(
     storage_tables = (
         None if storage_manifest is None else storage_manifest.get("tables")
     )
-    actual_manifest_hashes = {
-        hashlib.sha256(canonical_json(audit_identity).encode("utf-8")).hexdigest(),
-        hashlib.sha256(
-            canonical_json({**audit_identity, "storage_manifest": storage_tables}).encode(
-                "utf-8"
-            )
-        ).hexdigest(),
-    }
-    if expected_manifest_hash not in actual_manifest_hashes:
+
+    def matches(payload):
+        return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest() == expected_manifest_hash
+
+    if not matches({**audit_identity, "storage_manifest": storage_tables}) and not matches(audit_identity):
         raise SnapshotIntegrityError("因子计算审计链与数据库manifest_hash不一致")
     identity = compute_evidence.get("identity")
     if not isinstance(identity, dict):
@@ -307,143 +319,187 @@ def _require_catalog_relations(
     )
 
 
+def _storage_binding(connection, storage_table):
+    storage = connection.execute(
+        """
+        SELECT storage_table, content_hash, CAST(date_start AS VARCHAR),
+               CAST(date_end AS VARCHAR), publication_id, catalog_hash
+        FROM factor_storage_state WHERE storage_table=?
+        """,
+        [storage_table],
+    ).fetchone()
+    if storage is None or storage[4] is None or storage[5] is None:
+        raise SnapshotIntegrityError(f"因子发布缺少存储状态: {storage_table}")
+    return storage[4], storage[5], FactorStorageBinding(
+        storage_table=str(storage[0]), content_hash=str(storage[1]),
+        date_start=str(storage[2]), date_end=str(storage[3]),
+    )
+
+
+def _publication_material(connection, publication_id, catalog_hash, storage_table, proof):
+    schema_row = connection.execute(
+        "SELECT schema_version FROM factor_schema_version WHERE schema_name=?",
+        [FACTOR_SCHEMA_NAME],
+    ).fetchone()
+    if schema_row is None:
+        raise SnapshotIntegrityError("因子库缺少正式Schema版本")
+    publication = connection.execute(
+        """
+        SELECT publication_id, compute_run_id, CAST(published_at AS VARCHAR),
+               catalog_hash, CAST(date_start AS VARCHAR), CAST(date_end AS VARCHAR),
+               factor_count, row_count, status
+        FROM factor_publication WHERE publication_id=?
+        """,
+        [publication_id],
+    ).fetchone()
+    if publication is None or publication[8] != "published":
+        raise SnapshotIntegrityError("当前因子存储状态未绑定published版本")
+    if catalog_hash != publication[3]:
+        raise SnapshotIntegrityError(f"因子存储表混用了其他Catalog身份: {storage_table}")
+    run = connection.execute(
+        """
+        SELECT source_database_identity, formula_catalog_hash, code_commit,
+               manifest_hash, status, staging_path
+        FROM factor_compute_run WHERE compute_run_id=?
+        """,
+        [publication[1]],
+    ).fetchone()
+    if run is None or run[4] != "validated":
+        raise SnapshotIntegrityError("因子发布未绑定validated计算运行")
+    if run[1] != publication[3]:
+        raise SnapshotIntegrityError("计算运行与发布Catalog身份不一致")
+    snapshot_rows = connection.execute(
+        "SELECT snapshot_json FROM factor_catalog_snapshot WHERE catalog_hash=?",
+        [publication[3]],
+    ).fetchall()
+    if len(snapshot_rows) != 1:
+        raise SnapshotIntegrityError("发布Catalog正文缺失或重复")
+    mixed_storage_count = connection.execute(
+        """
+        SELECT count(*) FROM factor_storage_state
+        WHERE publication_id IS NULL OR catalog_hash IS NULL
+           OR publication_id<>? OR catalog_hash<>?
+        """,
+        [publication[0], publication[3]],
+    ).fetchone()[0]
+    if mixed_storage_count:
+        raise SnapshotIntegrityError("factor_storage_state混用了其他发布身份")
+    # 同一只读租约内，逐次比较实际库记录、Catalog 正文和审计字节。
+    identity = (schema_row, publication, run, snapshot_rows[0][0])
+    if proof is not None and proof.material is not None:
+        if proof.identity != identity:
+            raise SnapshotIntegrityError("因子发布公共材料发生变化")
+        proof.check_files()
+        return proof.material
+    compute_code_hash = _read_compute_code_hash(
+        run[5],
+        expected_manifest_hash=str(run[3]),
+        source_database_identity=str(run[0]),
+        catalog_hash=str(run[1]),
+        code_commit=str(run[2]),
+        proof=proof,
+    )
+    try:
+        snapshot = json.loads(snapshot_rows[0][0])
+        if (
+            set(snapshot) != {"snapshot_version", "recipes", "sources"}
+            or snapshot["snapshot_version"] != "factor-catalog-snapshot-v1"
+            or factor_catalog_hash(snapshot["recipes"], snapshot["sources"])
+            != publication[3]
+        ):
+            raise ValueError("正文身份不一致")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SnapshotIntegrityError("发布Catalog正文无法复验") from exc
+    evidence = _require_catalog_relations(
+        connection,
+        snapshot=snapshot,
+        publication_id=str(publication[0]),
+        publication_date_start=str(publication[4]),
+        publication_date_end=str(publication[5]),
+        verified_relations=(),
+    )
+    material = dict(
+        publication_id=str(publication[0]),
+        compute_run_id=str(publication[1]),
+        published_at=str(publication[2]),
+        catalog_hash=str(publication[3]),
+        date_start=str(publication[4]),
+        date_end=str(publication[5]),
+        factor_count=int(publication[6]),
+        row_count=int(publication[7]),
+        schema_version=str(schema_row[0]),
+        availability_policy_ref=FACTOR_AVAILABILITY_POLICY_REF,
+        revision_policy_ref=FACTOR_REVISION_POLICY_REF,
+        implementation=FactorImplementationBinding(
+            source_database_identity=str(run[0]),
+            formula_catalog_hash=str(run[1]),
+            code_commit=str(run[2]),
+            compute_code_hash=compute_code_hash,
+            manifest_hash=str(run[3]),
+        ),
+        evidence=evidence,
+    )
+    if proof is not None:
+        proof.identity, proof.material = identity, material
+    return material
+
+
+class _PublicationProof:
+    """仅由一次受保护的读取持有，退出租约即丢弃。"""
+
+    def __init__(self, lease):
+        self.lease = lease
+        self.material = None
+        self.files = {}
+        self.missing_evidence = None
+
+    def check_files(self):
+        for path, expected in self.files.items():
+            try:
+                actual = path.read_bytes() if path.is_file() else None
+            except OSError as exc:
+                raise SnapshotIntegrityError(f"因子计算审计文件无法读取: {path.name}") from exc
+            if actual != expected:
+                raise SnapshotIntegrityError(f"因子计算审计文件发生变化: {path.name}")
+        if self.missing_evidence:
+            _check_missing_evidence(*self.missing_evidence)
+
+
+@timed("publication")
 def observe_factor_publication(
     database: str | Path,
     *,
     storage_table: str,
     acquire_lease: bool = True,
+    connection=None,
+    _proof=None,
 ) -> FactorPublicationBinding:
-    """按请求表读取当前published版本，不接受draft或混合版本。"""
-
+    """按请求表读取当前发布版本。借用的只读连接仍由调用方关闭。"""
     import duckdb
 
     path = Path(database).resolve()
+    if _proof is not None and (acquire_lease or not _proof.lease.acquired
+                               or _proof.lease.database_path != path):
+        raise SnapshotIntegrityError("因子发布证明未绑定当前读取租约")
     lease = FactorReadLease(path) if acquire_lease else nullcontext()
-    with lease, duckdb.connect(str(path), read_only=True) as connection:
-        schema_row = connection.execute(
-            "SELECT schema_version FROM factor_schema_version WHERE schema_name=?",
-            [FACTOR_SCHEMA_NAME],
-        ).fetchone()
-        if schema_row is None:
-            raise SnapshotIntegrityError("因子库缺少正式Schema版本")
-        storage = connection.execute(
-            """
-            SELECT storage_table, content_hash, CAST(date_start AS VARCHAR),
-                   CAST(date_end AS VARCHAR), publication_id, catalog_hash
-            FROM factor_storage_state WHERE storage_table=?
-            """,
-            [storage_table],
-        ).fetchone()
-        if storage is None or storage[4] is None or storage[5] is None:
-            raise SnapshotIntegrityError(f"因子发布缺少存储状态: {storage_table}")
-        publication = connection.execute(
-            """
-            SELECT publication_id, compute_run_id, CAST(published_at AS VARCHAR),
-                   catalog_hash, CAST(date_start AS VARCHAR), CAST(date_end AS VARCHAR),
-                   factor_count, row_count, status
-            FROM factor_publication WHERE publication_id=?
-            """,
-            [storage[4]],
-        ).fetchone()
-        if publication is None or publication[8] != "published":
-            raise SnapshotIntegrityError("当前因子存储状态未绑定published版本")
-        if storage[5] != publication[3]:
-            raise SnapshotIntegrityError(f"因子存储表混用了其他Catalog身份: {storage_table}")
-        run = connection.execute(
-            """
-            SELECT source_database_identity, formula_catalog_hash, code_commit,
-                   manifest_hash, status, staging_path
-            FROM factor_compute_run WHERE compute_run_id=?
-            """,
-            [publication[1]],
-        ).fetchone()
-        if run is None or run[4] != "validated":
-            raise SnapshotIntegrityError("因子发布未绑定validated计算运行")
-        if run[1] != publication[3]:
-            raise SnapshotIntegrityError("计算运行与发布Catalog身份不一致")
-        compute_code_hash = _read_compute_code_hash(
-            run[5],
-            expected_manifest_hash=str(run[3]),
-            source_database_identity=str(run[0]),
-            catalog_hash=str(run[1]),
-            code_commit=str(run[2]),
-        )
-        snapshot_rows = connection.execute(
-            "SELECT snapshot_json FROM factor_catalog_snapshot WHERE catalog_hash=?",
-            [publication[3]],
-        ).fetchall()
-        if len(snapshot_rows) != 1:
-            raise SnapshotIntegrityError("发布Catalog正文缺失或重复")
-        try:
-            snapshot = json.loads(snapshot_rows[0][0])
-            if (
-                set(snapshot) != {"snapshot_version", "recipes", "sources"}
-                or snapshot["snapshot_version"] != "factor-catalog-snapshot-v1"
-                or factor_catalog_hash(snapshot["recipes"], snapshot["sources"])
-                != publication[3]
-            ):
-                raise ValueError("正文身份不一致")
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise SnapshotIntegrityError("发布Catalog正文无法复验") from exc
-        mixed_storage_count = connection.execute(
-            """
-            SELECT count(*) FROM factor_storage_state
-            WHERE publication_id IS NULL OR catalog_hash IS NULL
-               OR publication_id<>? OR catalog_hash<>?
-            """,
-            [publication[0], publication[3]],
-        ).fetchone()[0]
-        if mixed_storage_count:
-            raise SnapshotIntegrityError("factor_storage_state混用了其他发布身份")
-        evidence = _require_catalog_relations(
-            connection,
-            snapshot=snapshot,
-            publication_id=str(publication[0]),
-            publication_date_start=str(publication[4]),
-            publication_date_end=str(publication[5]),
-            verified_relations=(),
-        )
-        return FactorPublicationBinding(
-            publication_id=str(publication[0]),
-            compute_run_id=str(publication[1]),
-            published_at=str(publication[2]),
-            catalog_hash=str(publication[3]),
-            date_start=str(publication[4]),
-            date_end=str(publication[5]),
-            factor_count=int(publication[6]),
-            row_count=int(publication[7]),
-            schema_version=str(schema_row[0]),
-            availability_policy_ref=FACTOR_AVAILABILITY_POLICY_REF,
-            revision_policy_ref=FACTOR_REVISION_POLICY_REF,
-            implementation=FactorImplementationBinding(
-                source_database_identity=str(run[0]),
-                formula_catalog_hash=str(run[1]),
-                code_commit=str(run[2]),
-                compute_code_hash=compute_code_hash,
-                manifest_hash=str(run[3]),
-            ),
-            storage=(
-                FactorStorageBinding(
-                    storage_table=str(storage[0]),
-                    content_hash=str(storage[1]),
-                    date_start=str(storage[2]),
-                    date_end=str(storage[3]),
-                ),
-            ),
-            evidence=evidence,
-        )
+    with lease, (duckdb.connect(str(path), read_only=True) if connection is None
+                 else nullcontext(connection)) as db:
+        publication_id, catalog_hash, storage = _storage_binding(db, storage_table)
+        material = _publication_material(db, publication_id, catalog_hash, storage_table, _proof)
+        return FactorPublicationBinding(**material, storage=(storage,))
 
 
+@timed("publication")
 def require_factor_publication_unchanged(
     expected: FactorPublicationBinding,
     database: str | Path,
     *,
     storage_table: str,
+    connection=None,
+    proof=None,
 ) -> None:
     actual = observe_factor_publication(
-        database,
-        storage_table=storage_table,
-        acquire_lease=False,
+        database, storage_table=storage_table, acquire_lease=False, connection=connection, _proof=proof,
     )
     if actual != expected:
         raise SnapshotIntegrityError("因子发布身份在准入或读取期间发生变化")

@@ -5,6 +5,7 @@ import importlib.util
 import json
 
 import numpy as np
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pytest
 
@@ -43,6 +44,7 @@ def source(root, *, missing=False, late=False):
         runtime._write_artifact(root / name, {name:frame}, status="ok", extra={"semantics_hash":"3"*64})
         if name == "labels":
             frame.to_parquet(root/name/name/"part-00000.parquet", index=False, row_group_size=1)
+            _seal_fixture(root/name/name/"part-00000.parquet")
     parameters = {"holdout_start":str(sessions[60])+"T00:00:00Z", "horizon_sessions":1,
         "target_field":"forward_return", "calendar_sessions":[str(day) for day in sessions],
         "train_sessions":30, "validation_sessions":10, "test_sessions":8, "step_sessions":8,
@@ -243,6 +245,7 @@ def test_missing_future_label_preserves_sequence_graph_nodes(tmp_path):
     labels.loc[mask, "forward_return"] = np.nan
     runtime._write_artifact(tmp_path/"labels_nan", {"labels":labels},status="ok",extra={"semantics_hash":"3"*64})
     labels.to_parquet(tmp_path/"labels_nan/labels/part-00000.parquet",index=False,row_group_size=1)
+    _seal_fixture(tmp_path/"labels_nan/labels/part-00000.parquet")
     runtime.execute_model_split_artifact(feature_root=tmp_path/"features",label_root=tmp_path/"labels_nan",
         output_root=tmp_path/"split_nan",parameters=p,fixed_clock="2024-06-01T00:00:00Z",max_memory_bytes=BUDGET)
     members_after = _read(tmp_path/"split_nan", "sequence_members")

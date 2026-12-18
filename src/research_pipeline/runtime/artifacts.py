@@ -1,4 +1,4 @@
-"""运行时 checkpoint v4：资源验收后发布，绑定节点、实现、输入、输出和缓存画像。"""
+"""运行时 checkpoint v5：资源验收后发布，绑定节点、实现、输入、输出和缓存画像。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .contracts import ArtifactRef, _require_fields
 from .errors import RuntimeIntegrityError
 
 
-CHECKPOINT_MANIFEST_VERSION = "research-runtime-checkpoint-v4"
+CHECKPOINT_MANIFEST_VERSION = "research-runtime-checkpoint-v5"
 
 
 def _require_digest(value: str, field: str) -> None:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import stage, timed
 from contextlib import contextmanager
 from datetime import datetime
 import json
 from pathlib import Path
 import sys
+import shutil
 from typing import Iterable, Mapping
 
 import numpy as np
@@ -14,6 +16,9 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .errors import RuntimeIntegrityError
+from .external_artifact import parquet_descriptor
+from .logical_table_verification import AUDIT_RECORDS, PARQUET_FILES, audit_table, verify_table_files
 from research_pipeline.platform import canonical_json, typed_canonical_hash
 from research_pipeline.platform.canonical import typed_canonical_hash_streamed
 from research_pipeline.research.dataframe_budget import (
@@ -75,17 +80,14 @@ def _fit_fold_positions(samples, metadata, budget):
 
 def _verify_fold_table(root, name, metadata, budget):
     paths = _table_paths(root, name)
-    columns = tuple(pq.ParquetFile(paths[0]).schema_arrow.names)
-    from .logical_table_verification import verify_table_records
+    _verify_files(paths, name, metadata)
 
-    verify_table_records(
-        root,
-        name,
-        metadata,
-        lambda: _load_projected_table(
-            paths, name, metadata, columns, budget, batch_consumer=lambda frame: None
-        ),
-    )
+
+def _verify_files(paths, name, metadata, *, selected=None):
+    try:
+        verify_table_files(paths, name, metadata, selected=selected)
+    except RuntimeIntegrityError as exc:
+        raise ModelMainlineError(str(exc)) from exc
 
 
 def _verified_fit_split_manifest(root, metadata, budget):
@@ -210,38 +212,19 @@ def _write_artifact(
     status: str,
     extra: Mapping[str, object],
 ) -> dict[str, object]:
-    root = Path(output_root)
-    root.mkdir(parents=True, exist_ok=True)
-    table_hashes: dict[str, str] = {}
-    row_counts: dict[str, int] = {}
-    hash_stream = _resolve_legacy_hook("typed_canonical_hash_streamed", typed_canonical_hash_streamed)
-    for name, frame in sorted(tables.items()):
-        directory = root / name
-        directory.mkdir(parents=True, exist_ok=True)
-        frame.to_parquet(directory / "part-00000.parquet", index=False)
-        row_counts[name] = len(frame)
-        table_hashes[name] = hash_stream(_records(frame))
-    payload = {
-        "contract_version": WALK_FORWARD_MODEL_VERSION,
-        "status": status,
-        "row_counts": row_counts,
-        "table_hashes": table_hashes,
-        **dict(extra),
-    }
-    payload["artifact_hash"] = typed_canonical_hash(payload)
-    (root / "artifact-metadata.json").write_text(canonical_json(payload), encoding="utf-8")
-    return payload
+    return _write_partitioned_artifact(
+        output_root, partitioned_tables={}, tables=lambda: tables, status=status, extra=extra,
+    )
 
 
 def _write_partitioned_artifact(
     output_root: str | Path,
     *,
-    partitioned_tables: Mapping[str, Iterable[pd.DataFrame]],
+    partitioned_tables: Mapping[str, Iterable[pd.DataFrame | Path]],
     tables: Mapping[str, pd.DataFrame] | object,
     status: str,
     extra: Mapping[str, object],
     partition_order: Mapping[str, Mapping[tuple[str, str], int]] | None = None,
-    partition_schema: object = None,
 ) -> dict[str, object]:
     root = Path(output_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -249,11 +232,9 @@ def _write_partitioned_artifact(
     table_hash_modes: dict[str, str] = {}
     table_partitions: dict[str, list[dict[str, object]]] = {}
     row_counts: dict[str, int] = {}
-    hash_stream = _resolve_legacy_hook("typed_canonical_hash_streamed", typed_canonical_hash_streamed)
     for name, frames in sorted(partitioned_tables.items()):
         directory = root / name
         directory.mkdir(parents=True, exist_ok=True)
-        partition_hashes: list[str] = []
         descriptors: list[dict[str, object]] = []
         row_count = 0
         for index, frame in enumerate(frames):
@@ -262,18 +243,16 @@ def _write_partitioned_artifact(
                     (str(frame["candidate_id"].iloc[0]), str(frame["fold_id"].iloc[0]))
                 ]
             target = directory / f"part-{index:05d}.parquet"
-            if partition_schema is None:
-                frame.to_parquet(target, index=False)
-            else:
-                table = pa.Table.from_pandas(frame, preserve_index=False)
-                pq.write_table(table.cast(partition_schema(name, index, table.schema)), target)
-            row_count += len(frame)
-            partition_hashes.append(hash_stream(_records(frame)))
-            descriptor = {
-                "path": f"part-{index:05d}.parquet",
-                "row_count": len(frame),
-                "records_hash": partition_hashes[-1],
-            }
+            with stage("encode"):
+                if isinstance(frame, Path):
+                    shutil.copyfile(frame, target)
+                else:
+                    frame.to_parquet(target, index=False)
+            descriptor = parquet_descriptor(target, produced=True)
+            row_count += descriptor["row_count"]
+            if isinstance(frame, Path):
+                descriptors.append(descriptor)
+                continue
             for field in ("fold_id", "fold_role"):
                 if field in frame:
                     values = frame[field].unique()
@@ -283,26 +262,41 @@ def _write_partitioned_artifact(
             descriptors.append(descriptor)
         descriptors.sort(key=lambda item: item["path"])
         table_partitions[name] = descriptors
-        partition_hashes = [item["records_hash"] for item in descriptors]
-        if not partition_hashes:
+        if not descriptors:
             raise ModelMainlineError(f"模型 Runtime 分区表为空: {name}")
         row_counts[name] = row_count
-        table_hashes[name] = typed_canonical_hash(partition_hashes)
-        table_hash_modes[name] = "partition-records-v1"
+        table_hashes[name] = typed_canonical_hash(descriptors)
+        table_hash_modes[name] = PARQUET_FILES
     for name, frame in sorted(tables().items()):
         directory = root / name
         directory.mkdir(parents=True, exist_ok=True)
-        frame.to_parquet(directory / "part-00000.parquet", index=False)
+        target = directory / "part-00000.parquet"
+        options = {}
+        if name in ("samples", "prediction_samples"):
+            options["row_group_size"] = min(8192, max(64, len(frame) // 32))
+        with stage("encode"):
+            frame.to_parquet(target, index=False, **options)
         row_counts[name] = len(frame)
-        table_hashes[name] = hash_stream(_records(frame))
+        if audit_table(name, len(frame)):
+            with stage("row_hash"):
+                table_hashes[name] = typed_canonical_hash_streamed(_records(frame))
+            table_hash_modes[name] = AUDIT_RECORDS
+        else:
+            item = parquet_descriptor(target, produced=True)
+            for field in ("fold_id", "fold_role"):
+                if field in frame and len(frame) and frame[field].nunique(dropna=False) == 1:
+                    item[field] = str(frame[field].iloc[0])
+            table_partitions[name] = [item]
+            table_hashes[name] = typed_canonical_hash(table_partitions[name])
+            table_hash_modes[name] = PARQUET_FILES
     payload = {
         "contract_version": WALK_FORWARD_MODEL_VERSION,
+        **dict(extra),
         "status": status,
         "row_counts": row_counts,
         "table_hashes": table_hashes,
         "table_hash_modes": table_hash_modes,
         "table_partitions": table_partitions,
-        **dict(extra),
     }
     payload["artifact_hash"] = typed_canonical_hash(payload)
     (root / "artifact-metadata.json").write_text(
@@ -323,16 +317,19 @@ def _read_artifact_metadata(
         )
     except (OSError, json.JSONDecodeError) as exc:
         raise ModelMainlineError("模型 Runtime 输入元数据不可读") from exc
-    if require_model_contract and metadata.get("contract_version") != WALK_FORWARD_MODEL_VERSION:
-        raise ModelMainlineError("模型 Runtime 输入合同版本不受支持；请使用原环境读取历史结果或新建 v2 运行")
-    for name, mode in metadata.get("table_hash_modes", {}).items():
-        if mode != "partition-records-v1":
-            continue
-        descriptors = metadata.get("table_partitions", {}).get(name)
-        if not isinstance(descriptors, list) or not descriptors or any(
-            not isinstance(item, dict) or not {"path", "records_hash", "row_count"} <= set(item)
-            for item in descriptors
-        ):
+    versions = {WALK_FORWARD_MODEL_VERSION}
+    if not require_model_contract:
+        versions.add("project-causal-daily-v2")
+    if metadata.get("contract_version") not in versions:
+        raise ModelMainlineError("模型 Runtime 输入合同版本不受支持")
+    payload = {key: value for key, value in metadata.items() if key != "artifact_hash"}
+    if metadata.get("artifact_hash") != typed_canonical_hash(payload):
+        raise ModelMainlineError("模型 Runtime 输入元数据身份发生漂移")
+    for name, rows in metadata["row_counts"].items():
+        mode = AUDIT_RECORDS if audit_table(name, rows) else PARQUET_FILES
+        if metadata.get("table_hash_modes", {}).get(name) != mode:
+            raise ModelMainlineError(f"模型 Runtime 输入表身份模式不受支持: {name}")
+        if mode == PARQUET_FILES and not metadata.get("table_partitions", {}).get(name):
             raise ModelMainlineError(f"模型 Runtime 输入缺少分区描述: {name}")
     return metadata
 
@@ -344,6 +341,7 @@ def _table_paths(root: str | Path, name: str) -> tuple[Path, ...]:
     return paths
 
 
+@timed("load")
 def _load_table(
     root: str | Path,
     name: str,
@@ -355,70 +353,35 @@ def _load_table(
     metadata = _read_artifact_metadata(
         root, require_model_contract=name not in {"features", "labels"},
     )
-    from .logical_table_verification import has_verified_table_records
-
-    verified = has_verified_table_records(root, name, metadata)
     if columns is not None:
         return _load_projected_table(paths, name, metadata, columns, frame_budget), metadata
-    hash_stream = _resolve_legacy_hook("typed_canonical_hash_streamed", typed_canonical_hash_streamed)
+    _verify_files(paths, name, metadata)
     try:
-        frame_budget.require_parquet_materialization(
-            paths,
+        frame_budget.require_parquet_materialization(paths, label=f"模型表 {name}")
+        frame = frame_budget.collect_arrow_batches(
+            (batch for path in paths
+             for batch in pq.ParquetFile(path).iter_batches(batch_size=65_536)),
             label=f"模型表 {name}",
         )
-        if metadata.get("table_hash_modes", {}).get(name) == "partition-records-v1":
-            descriptors = metadata["table_partitions"][name]
-            if [item["path"] for item in descriptors] != [path.name for path in paths]:
-                raise ModelMainlineError(f"模型 Runtime 输入分区发生漂移: {name}")
-            frames = [
-                frame_budget.collect_arrow_batches(
-                    pq.ParquetFile(path).iter_batches(batch_size=65_536),
-                    label=f"模型表 {name}/{path.name}",
-                )
-                for path in paths
-            ]
-            for part, descriptor in zip(frames, descriptors):
-                if len(part) != descriptor["row_count"]:
-                    raise ModelMainlineError(f"模型 Runtime 输入分区行数发生漂移: {name}")
-                for field in ("fold_id", "fold_role"):
-                    if field in descriptor and set(part[field].astype(str)) != {descriptor[field]}:
-                        raise ModelMainlineError(f"模型 Runtime 分区 {field} 发生漂移")
-            if typed_canonical_hash([item["records_hash"] for item in descriptors]) != metadata["table_hashes"][name]:
-                raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}")
-            partition_hashes = (
-                []
-                if verified
-                else [hash_stream(_records(frame)) for frame in frames]
-            )
-            frame = frame_budget.concat_reserved_frames(frames, label=f"模型表 {name}")
-            actual_hash = (
-                metadata["table_hashes"][name]
-                if verified
-                else typed_canonical_hash(partition_hashes)
-            )
-        else:
-            frame = frame_budget.collect_arrow_batches(
-                (
-                    batch
-                    for path in paths
-                    for batch in pq.ParquetFile(path).iter_batches(batch_size=65_536)
-                ),
-                label=f"模型表 {name}",
-            )
-            actual_hash = (
-                metadata["table_hashes"][name]
-                if verified
-                else hash_stream(_records(frame))
-            )
     except (OSError, PandasFrameBudgetError) as exc:
         raise ModelMainlineError(str(exc)) from exc
-    if actual_hash != metadata.get("table_hashes", {}).get(name):
-        raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}")
-    if len(frame) != metadata.get("row_counts", {}).get(name, len(frame)):
+    if len(frame) != metadata["row_counts"][name]:
         raise ModelMainlineError(f"模型 Runtime 输入表行数发生漂移: {name}")
+    if metadata["table_hash_modes"][name] == AUDIT_RECORDS:
+        if typed_canonical_hash_streamed(_records(frame)) != metadata["table_hashes"][name]:
+            raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}")
+    else:
+        offset = 0
+        for item in metadata["table_partitions"][name]:
+            end = offset + item["row_count"]
+            for field in ("fold_id", "fold_role"):
+                if field in item and set(frame[field].iloc[offset:end].astype(str)) != {item[field]}:
+                    raise ModelMainlineError(f"模型 Runtime 分区 {field} 发生漂移")
+            offset = end
     return frame, metadata
 
 
+@timed("load")
 def _load_projected_table(
     paths: tuple[Path, ...],
     name: str,
@@ -427,80 +390,35 @@ def _load_projected_table(
     frame_budget: PandasFrameBudget,
     batch_consumer=None,
 ) -> pd.DataFrame:
-    """完整记录逐批复验；只把模型所需列留在常驻工作集中。"""
-    frames: list[pd.DataFrame] = []
-    partitioned = metadata.get("table_hash_modes", {}).get(name) == "partition-records-v1"
-    descriptors = metadata.get("table_partitions", {}).get(name, [])
-    if partitioned and [item["path"] for item in descriptors] != [path.name for path in paths]:
-        raise ModelMainlineError(f"模型 Runtime 输入分区发生漂移: {name}")
+    """整文件验收后只解码所需列。"""
+    if metadata["table_hash_modes"][name] != PARQUET_FILES:
+        raise ModelMainlineError("审计表必须完整读取")
+    _verify_files(paths, name, metadata)
+    frames = []
     total_rows = 0
-    from .logical_table_verification import has_verified_table_records
-
-    verified = has_verified_table_records(paths[0].parent.parent, name, metadata)
-    hash_stream = _resolve_legacy_hook("typed_canonical_hash_streamed", typed_canonical_hash_streamed)
-
-    def records(partition_paths: tuple[Path, ...]) -> Iterable[dict[str, object]]:
-        nonlocal total_rows
-        for path in partition_paths:
-            for batch in pq.ParquetFile(path).iter_batches(
-                batch_size=8_192, columns=list(columns) if verified else None,
-            ):
-                complete = frame_budget.collect_arrow_batches(
-                    (batch,), label=f"模型完整校验批 {name}/{path.name}",
-                )
-                try:
-                    if not verified:
-                        yield from _records(complete)
-                    projected = complete.loc[:, list(columns)].copy()
-                    frame_budget.reserve_frame(projected, label=f"模型投影批 {name}")
-                    if batch_consumer is None:
-                        frames.append(projected)
-                    else:
-                        batch_consumer(projected)
-                        frame_budget.release_frame(projected)
-                    total_rows += len(complete)
-                finally:
-                    frame_budget.release_frame(complete)
-                del complete, batch
-
     try:
         if batch_consumer is None:
             frame_budget.require_parquet_materialization(
                 paths, label=f"模型投影表 {name}", columns=columns,
             )
-        if partitioned:
-            hashes = []
-            for path, descriptor in zip(paths, descriptors):
-                start_rows = total_rows
-                if verified:
-                    for _ in records((path,)):
-                        pass
-                    partition_hash = descriptor["records_hash"]
+        for path in paths:
+            for batch in pq.ParquetFile(path).iter_batches(batch_size=8192, columns=list(columns)):
+                projected = frame_budget.collect_arrow_batches(
+                    (batch,), label=f"模型投影批 {name}/{path.name}",
+                )
+                total_rows += len(projected)
+                if batch_consumer is None:
+                    frames.append(projected)
                 else:
-                    partition_hash = hash_stream(records((path,)))
-                if partition_hash != descriptor["records_hash"]:
-                    raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}/{path.name}")
-                if total_rows - start_rows != descriptor["row_count"]:
-                    raise ModelMainlineError(f"模型 Runtime 输入表行数发生漂移: {name}/{path.name}")
-                hashes.append(partition_hash)
-            actual_hash = typed_canonical_hash(hashes)
-        else:
-            if verified:
-                for _ in records(paths):
-                    pass
-                actual_hash = metadata["table_hashes"][name]
-            else:
-                actual_hash = hash_stream(records(paths))
-        if actual_hash != metadata.get("table_hashes", {}).get(name):
-            raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}")
-        declared_rows = metadata.get("row_counts", {}).get(name)
-        if declared_rows is not None and total_rows != declared_rows:
+                    try:
+                        with stage("bucket_write"):
+                            batch_consumer(projected)
+                    finally:
+                        frame_budget.release_frame(projected)
+        if total_rows != metadata["row_counts"][name]:
             raise ModelMainlineError(f"模型 Runtime 输入表行数发生漂移: {name}")
-        return (
-            frame_budget.concat_reserved_frames(frames, label=f"模型投影表 {name}")
-            if batch_consumer is None
-            else None
-        )
+        if batch_consumer is None:
+            return frame_budget.concat_reserved_frames(frames, label=f"模型投影表 {name}")
     except (OSError, ValueError, pa.ArrowException, PandasFrameBudgetError) as exc:
         raise ModelMainlineError(str(exc)) from exc
 

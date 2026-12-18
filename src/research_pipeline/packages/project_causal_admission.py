@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Mapping, Protocol
-
+from zoneinfo import ZoneInfo
 
 from research_pipeline.data_plane.admission import (
     AdmittedQueryPlan,
@@ -16,6 +16,7 @@ from research_pipeline.data_plane.query_ir import (
     QueryPurpose,
     parse_aware_datetime,
 )
+from research_pipeline.data_plane.temporal import VisibilityFilter
 from research_pipeline.platform.operator_contracts import OperatorGraphRecipe
 from research_pipeline.platform.project_causal_contract import (
     parse_causal_plan,
@@ -127,8 +128,9 @@ def validate_project_causal_recipe(
                 raise ResearchPackageError("项目因果输入必须直接绑定可证明时间列的数据请求工件")
             for item in raw.get("work_items", ()):
                 decision = parse_aware_datetime(item["decision_time"], "decision_time")
-                start = parse_aware_datetime(item["window_start"], "window_start")
-                end = parse_aware_datetime(item["window_end"], "window_end")
+                bounds = item.get("source_windows", {}).get(port, (item["window_start"], item["window_end"]))
+                start = parse_aware_datetime(bounds[0], "window_start")
+                end = parse_aware_datetime(bounds[1], "window_end")
                 if decision > fixed_clock or end > fixed_clock:
                     raise ResearchPackageError("项目 causal_plan 决策或观测窗口晚于固定时钟")
                 _validate_query_window(query, start, end, fixed_clock=fixed_clock,
@@ -184,21 +186,31 @@ def validate_project_causal_admitted_sources(
             if admitted is None:
                 raise ResearchPackageError("项目 causal_plan 缺少已准入请求")
             temporal = admitted.temporal_selection
-            publication_date = source.get("daily_time", {}).get("rule") == "next_session_open_following_publication_date"
+            rule = source.get("daily_time", {}).get("rule")
+            publication_date = rule == "next_session_open_following_publication_date"
+            factor = admitted.factor_publication is not None
+            if factor and (
+                rule != "next_session_open" or causal.kind != "feature"
+                or admitted.query.purpose is not QueryPurpose.FEATURE
+                or not admitted.query.dataset_id.startswith("factor.")
+                or temporal.selection_clock.source != "consumer_decision_time"
+                or temporal.is_bound or admitted.query.limit is not None or admitted.query.as_of is None
+            ):
+                raise ResearchPackageError("已发布日频因子仅允许完整的逐决策 Feature 请求")
             if (temporal.revision_selector is not None or temporal.effective_interval_selector is not None
-                    or (temporal.requires_consumer_binding and not (publication_date and causal.kind == "feature"))):
+                    or (temporal.requires_consumer_binding and not factor
+                        and not (publication_date and causal.kind == "feature"))):
                 raise ResearchPackageError("项目因果输入尚不支持需逐决策快照选择的数据请求")
             if source.get("daily_time") is not None:
                 _validate_daily_source(source, admitted, catalog=catalog)
                 if publication_date and admitted.query.limit is not None:
                     raise ResearchPackageError("公告因果输入必须保留窗口内完整事件，不能声明 QueryIR limit")
-                if publication_date and temporal.requires_consumer_binding:
-                    from zoneinfo import ZoneInfo
-
+                if (publication_date or factor) and temporal.requires_consumer_binding:
                     cutoff = date.fromisoformat(admitted.query.as_of)
                     timezone = ZoneInfo(source["daily_time"]["timezone"])
                     if any(item.decision_time.astimezone(timezone).date() > cutoff for item in causal.work_items):
-                        raise ResearchPackageError("公告原始事件的决策日期不能晚于 QueryIR as_of")
+                        kind = "日频因子" if factor else "公告原始事件"
+                        raise ResearchPackageError(f"{kind}的决策日期不能晚于 QueryIR as_of")
                 continue
             if admitted.daily_availability_rule is not None or admitted.session_close_binding is not None:
                 raise ResearchPackageError("项目因果输入缺少日频或 session-close 核心可见时间列")
@@ -232,9 +244,11 @@ def _validate_daily_source(source: Mapping, admitted: AdmittedQueryPlan, *, cata
     if not str(dict(admitted.field_types).get(admitted.event_time_field, "")).lower().startswith("date"):
         raise ResearchPackageError("日频 causal 来源必须是已准入 date 列")
     if daily["rule"] == "next_session_open":
+        # 发布因子的唯一时态选择是观测日期严格早于消费日期。
+        expected = VisibilityFilter(admitted.event_time_field, False) if admitted.factor_publication is not None else None
         if (admitted.daily_availability_policy_ref != "available.daily.v1"
                 or admitted.daily_availability_rule != daily["rule"]
-                or temporal.visibility_filter is not None):
+                or temporal.visibility_filter != expected):
             raise ResearchPackageError("日频 causal 时间规则与 Catalog 准入事实不一致")
     else:
         _validate_catalog_date_rule(admitted, daily, catalog)

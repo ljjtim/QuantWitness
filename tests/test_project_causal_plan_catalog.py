@@ -107,7 +107,7 @@ def plan_cases(tmp_path_factory):
             claim_contract={'contract_hash': package.claim_contract.contract_hash, **package.claim_contract.payload()},
             admitted_plans=admitted, execution_estimates=estimates,
             dag=compile_operator_graph_dag(plan, registry), registry=registry)
-        cases[rule] = SimpleNamespace(catalog=catalog, kwargs=kwargs)
+        cases[rule] = SimpleNamespace(catalog=catalog, kwargs=kwargs, package_root=package_root, bundles=bundles)
     return cases
 
 
@@ -137,7 +137,7 @@ def test_date_plan_publish_load_preserves_frozen_catalog(tmp_path, plan_cases, m
         pytest.fail('恢复必须读取封存Catalog，不得读取当前默认目录')
     assert not hasattr(CompiledCatalog, 'load_default')
     manifest, admitted, dag, recipe, registry = load_operator_graph_research_plan(target=root)
-    assert manifest['contract_version'] == 'research-cli-operator-graph-plan-v10'
+    assert manifest['contract_version'] == 'research-cli-operator-graph-plan-v11'
     assert manifest['causal_catalog_lock'] == dict(case.catalog.payload)
     assert CompiledCatalog.from_payload(manifest['causal_catalog_lock']).catalog_hash == case.catalog.catalog_hash
     assert {key: value.plan_hash for key, value in admitted.items()} == {
@@ -170,7 +170,7 @@ def test_date_plan_load_rejects_missing_or_replaced_catalog(tmp_path, plan_cases
         else:
             manifest.pop('causal_catalog_lock')
             if mutation == 'downgrade':
-                manifest['contract_version'] = 'research-cli-operator-graph-plan-v5'
+                manifest['contract_version'] = 'research-cli-operator-graph-plan-v10'
     _rewrite_manifest(root, mutate)
     with pytest.raises((ValueError, ResearchPackageError), match='版本无效' if mutation == 'downgrade' else 'schema|冻结 Catalog'):
         load_operator_graph_research_plan(target=root)
@@ -184,8 +184,51 @@ def test_next_session_plan_publish_load_does_not_require_catalog(tmp_path, plan_
     assert not hasattr(CompiledCatalog, 'load_default')
     root = publish_operator_graph_research_plan(tmp_path/'plan', **case.kwargs).directory
     manifest, admitted, dag, recipe, _ = load_operator_graph_research_plan(target=root)
-    assert manifest['contract_version'] == 'research-cli-operator-graph-plan-v10'
+    assert manifest['contract_version'] == 'research-cli-operator-graph-plan-v11'
     assert 'causal_catalog_lock' not in manifest
     assert dag.dag_id == case.kwargs['dag'].dag_id
     assert recipe.recipe_hash == case.kwargs['plan'].recipe.recipe_hash
     assert admitted['causal_feature'].daily_availability_rule == 'next_session_open'
+
+
+
+def test_package_admit_persists_published_daily_feature(tmp_path, plan_cases, monkeypatch):
+    """只替代外部数据源，走正式研究包准入、计划封存和恢复。"""
+    from shutil import copytree
+    from research_pipeline.application import research_plan
+    from test_factor_publication_binding import _binding
+    from test_project_causal_daily import _published
+
+    case = plan_cases["next_session_open"]
+    package = copytree(case.package_root, tmp_path / "package")
+    path = package / "spec/research.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    query = next(q for q in spec["requests"] if q["request_id"] == "causal_feature")
+    query["dataset_id"] = "factor.fixture.daily"
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True), encoding="utf-8")
+    publication = _binding()
+
+    def sources(package, *, execution_budgets, query_result, **kwargs):
+        plans = dict(case.kwargs["admitted_plans"])
+        query = query_result.queries[query_result.request_ids.index("causal_feature")]
+        plans["causal_feature"] = replace(
+            _published(), query=query, catalog_hash=case.catalog.catalog_hash,
+            factor_publication=publication, object_name=publication.storage[0].storage_table,
+            field_nullables=(("date", False), ("value", False)), primary_key=("date",), instrument_field="value",
+        )
+        estimates = {k: _execution_estimate(v, execution_budgets[k]) for k, v in plans.items()}
+        platform = dict(catalog_hash=case.catalog.catalog_hash, pit_contract_hash="6"*64,
+                        drift_proof_hash="7"*64, execution_estimates_hash=typed_canonical_hash(
+                            {k: v.to_dict() for k, v in sorted(estimates.items())}))
+        return plans, estimates, platform, True
+
+    monkeypatch.setattr(research_plan, "load_compiled_catalog", lambda _: case.catalog)
+    monkeypatch.setattr(research_plan, "_auto_admit_queries", sources)
+    args = SimpleNamespace(package=package, catalog_lock=tmp_path/"catalog", data_db=tmp_path/"source",
+                           source_archive_root=None, extension_bundle=case.bundles, output=tmp_path/"plan")
+    info = research_plan.admit_package(args)
+    assert info["execution_ready"]
+    _, admitted, _, recipe, _ = load_operator_graph_research_plan(target=args.output)
+    assert admitted["causal_feature"].factor_publication == publication
+    node = next(n for n in recipe.nodes if n.node_id == "project_causal_feature")
+    assert node.parameters["causal_plan"]["kind"] == "feature"

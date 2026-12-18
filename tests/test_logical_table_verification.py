@@ -75,9 +75,9 @@ def test_changed_declaration_and_unverified_binding_rejected(tmp_path):
     _, commit, root = source(tmp_path, session)
     with activate_artifact_verification(session):
         bind_verified_table_input(root, commit)
-        metadata = {"table_partitions": {"samples": [{"path": "a", "records_hash": "original"}]}}
+        metadata = {"table_partitions": {"samples": [{"path": "a", "sha256": "original"}]}}
         verify_table_records(root, "samples", metadata, lambda: None)
-        metadata["table_partitions"]["samples"][0]["records_hash"] = "changed"
+        metadata["table_partitions"]["samples"][0]["sha256"] = "changed"
         with pytest.raises(RuntimeIntegrityError, match="声明发生变化"):
             verify_table_records(root, "samples", metadata, lambda: None)
     with activate_artifact_verification(RunScopedArtifactVerification("unverified")):

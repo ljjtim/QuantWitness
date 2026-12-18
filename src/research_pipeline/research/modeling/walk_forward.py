@@ -18,7 +18,7 @@ from research_pipeline.research.validation import (
 )
 
 
-WALK_FORWARD_MODEL_VERSION = "research-qlib-model-v1"
+WALK_FORWARD_MODEL_VERSION = "research-qlib-model-v2"
 
 
 class ModelDependencyError(ModelMainlineError):

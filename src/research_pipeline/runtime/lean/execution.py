@@ -188,16 +188,17 @@ def execute_lean_strategy_node(service, *, node_context, run_id, attempt_id, env
     registry = service.project_registry
     token = registry.project_token_by_implementation(node_context.node.implementation_id)
     project_runtime_identity(registry, token.manifest.operator_spec.operator_id, token.manifest.operator_spec.operator_version)
-    checking_at = time.monotonic()
+    checking_at = time.perf_counter()
     runtime = validate_lean_runtime(parameters["lean_runtime"])
-    runtime_checked_at = time.monotonic()
+    runtime_checked_at = time.perf_counter()
     declaration = parse_strategy_declaration(parameters["strategy_declaration"])
     root = node_context.work_dir / "lean"
-    started = time.monotonic()
+    budget_started = time.monotonic()
+    started = time.perf_counter()
     context = OperatorRuntimeContext(node_context, environment)
     prepared = prepare_lean_inputs(context, parameters, declaration,
         registry.bundle_paths[node_context.node.implementation_id], root)
-    prepared_at = time.monotonic()
+    prepared_at = time.perf_counter()
     market = prepared.pop("_market_source")
     input_manifest = prepared.pop("_input_manifest")
     strategy_input = prepared.pop("_strategy_input")
@@ -210,12 +211,14 @@ def execute_lean_strategy_node(service, *, node_context, run_id, attempt_id, env
         write_input_json(root / "strategy-input.json", strategy_input)
         write_input_json(root / "native-bindings.json", {"bindings": direct_bindings})
         del input_manifest, direct_bindings
-        writing_at = time.monotonic()
+        writing_at = time.perf_counter()
         _write_json(root / "runtime-lock.json", runtime)
-        written_at = time.monotonic()
+        written_at = time.perf_counter()
         validate_lean_runtime(runtime)
         _engine_config(runtime, root, f"{run_id}-{attempt_id}", declaration)
-        _run_engine(root, node_context, started, runtime)
+        engine_started_at = time.perf_counter()
+        _run_engine(root, node_context, budget_started, runtime)
+        engine_finished_at = time.perf_counter()
         reads = json.loads((root / "parquet-read.json").read_text(encoding="utf-8"))
         prepared["bars_by_date"] = {day: reads["daily_selected_rows"].get(day, 0) for day in prepared["dates"]}
         prepared["source_reads"] = reads
@@ -232,11 +235,6 @@ def execute_lean_strategy_node(service, *, node_context, run_id, attempt_id, env
             prepared["daily_input_timings"] = reads["financial_days"]
     finally:
         market.close()
-    engine_finished_at = time.monotonic()
-    prepared["stage_seconds"] = {"runtime_verify": runtime_checked_at - checking_at,
-        "runtime_lock_write": written_at - writing_at, "native_data_prepare": writing_at - prepared_at,
-        "prepare": prepared_at - started,
-        "execute": engine_finished_at - prepared_at}
     launcher_summary = json.loads((root / f"{run_id}-{attempt_id}-summary.json").read_text(encoding="utf-8"))
     launcher_state = launcher_summary.get("state", {})
     if launcher_state.get("Status") != "Completed" or launcher_state.get("RuntimeError"):
@@ -245,6 +243,15 @@ def execute_lean_strategy_node(service, *, node_context, run_id, attempt_id, env
     status = json.loads((root / "engine-status.json").read_text(encoding="utf-8"))
     if status.get("status") != "completed" or status.get("host_finished") is not True:
         raise RuntimeIntegrityError("LEAN未交付完整引擎终态")
+    prepared["stage_seconds"] = {
+        "runtime_verify": runtime_checked_at - checking_at,
+        "prepare": prepared_at - started,
+        "native_data_prepare": writing_at - prepared_at,
+        "runtime_lock_write": written_at - writing_at,
+        "engine_setup": engine_started_at - written_at,
+        "engine_execute": engine_finished_at - engine_started_at,
+        "post_engine": time.perf_counter() - engine_finished_at,
+    }
     return _publish_lean_output(context, root, prepared, runtime, strategy_input)
 
 
@@ -260,7 +267,7 @@ def _publish_lean_output(context, root, prepared, runtime, strategy_input):
     )
     from research_pipeline.research.lean_metrics import lean_metrics_table
     staging = context.external_store.prepare()
-    write_started = time.monotonic()
+    write_started = time.perf_counter()
     counts = dict.fromkeys(LEAN_JSONL_FILES, 0)
     try:
         with ExitStack() as readers:
@@ -284,7 +291,7 @@ def _publish_lean_output(context, root, prepared, runtime, strategy_input):
         pq.write_table(metrics, metric_path)
         from research_pipeline.platform.lean_runtime import copy_lean_support
         copy_lean_support(root, staging)
-        prepared.setdefault("stage_seconds", {})["output_write_before_commit"] = time.monotonic() - write_started
+        prepared.setdefault("stage_seconds", {})["output_write_before_commit"] = time.perf_counter() - write_started
         model = "lean_next_session_open_v1" if strategy_input.get("frequency") == "1d" else "lean_next_completed_close_v1"
         _write_json(staging / "result.json", {"contract_version": LEAN_RESULT_VERSION,
             "execution_backend": "lean", "execution_model": model,

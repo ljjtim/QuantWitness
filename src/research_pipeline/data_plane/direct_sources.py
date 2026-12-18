@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -18,7 +18,7 @@ from .dataset_files import DirectDatasetRef, VerifiedDataset, _filter_expression
 from .errors import QualityGateError, QueryIRInvalidError, SnapshotIntegrityError
 from .execution_budget import DataPlaneExecutionBudget
 from .execution_estimate import ExecutionEstimate
-from .factor_publication import require_factor_publication_unchanged
+from .factor_publication import _PublicationProof, require_factor_publication_unchanged
 from .query_ir import DateRangeV1
 from .revision import probe_duckdb_source
 from .verification_lifecycle import current_artifact_verification
@@ -79,6 +79,66 @@ def publish_direct_descriptor(payload, *, artifact_root):
     return DirectDatasetRef(relative, identity, source_identity, schema_hash, revision_hash)
 
 
+class DirectReadSession:
+    """只读实例由当前进程持有。因子库的连接和证明只活到本次工作项结束。"""
+
+    def __init__(self):
+        self._stack = ExitStack()
+        self._anchors = {}
+        self._factors = None
+
+    @contextmanager
+    def work_item(self):
+        with ExitStack() as stack:
+            self._factors = {}
+            self._factor_stack = stack
+            try:
+                yield
+            finally:
+                self._factors = None
+                self._factor_stack = None
+
+    def borrow(self, database, factor):
+        path = Path(database).resolve()
+        if factor:
+            if self._factors is None:
+                return None
+            if path not in self._factors:
+                lease = self._factor_stack.enter_context(FactorReadLease(path))
+                connection = self._factor_stack.enter_context(open_direct_connection(path))
+                self._factors[path] = connection, _PublicationProof(lease)
+            return self._factors[path]
+        if path not in self._anchors:
+            self._anchors[path] = self._stack.enter_context(open_direct_connection(path))
+        return self._anchors[path], None
+
+    def close(self):
+        self._anchors.clear()
+        self._stack.close()
+
+
+@contextmanager
+def _direct_read(database, factor, *, scan):
+    if database is None:
+        yield None, None
+        return
+    session = getattr(current_artifact_verification(), "direct_reads", None)
+    borrowed = session.borrow(database, factor) if session is not None else None
+    if borrowed is not None:
+        anchor, proof = borrowed
+        # 查询独占自己的游标，避免订阅、History 或不同端口互相覆盖。
+        with open_direct_connection(database) if scan else nullcontext(anchor) as connection:
+            yield connection, proof
+    elif factor:
+        with FactorReadLease(Path(database).resolve()) as lease, open_direct_connection(database) as connection:
+            yield connection, _PublicationProof(lease)
+    elif scan:
+        with open_direct_connection(database) as connection:
+            yield connection, None
+    else:
+        yield None, None
+
+
 class DirectVerifiedDataset:
     """与文件数据集共用 PIT 选择，扫描来源由只读 provider 提供。"""
     iter_temporal_fact_batches = VerifiedDataset.iter_temporal_fact_batches
@@ -100,12 +160,12 @@ class DirectVerifiedDataset:
         self._verified_plan_payload = None
         self._verified_descriptor_obj = None
 
-    def _verify(self, connection=None):
+    def _verify(self, connection=None, proof=None):
         from .stream import time_source_verification
 
-        time_source_verification(self._verify_binding, connection)
+        time_source_verification(self._verify_binding, connection, proof)
 
-    def _verify_binding(self, connection):
+    def _verify_binding(self, connection, proof):
         payload = _load_descriptor(self._resolver, self._reference, borrow=True)
         if payload is not self._verified_descriptor_obj:
             if payload != self.manifest:
@@ -128,15 +188,13 @@ class DirectVerifiedDataset:
             archive = self._verified_archive
             archive[4]._require_current_binding()
         else:
-            verify_direct_source(payload, self.plan, connection=connection)
+            verify_direct_source(payload, self.plan, connection=connection, proof=proof)
 
     @contextmanager
     def _source(self, *, columns=None, filters=(), consumer_time=None):
         database = self.manifest.get("database")
-        lease = FactorReadLease(database) if self.plan.factor_publication else nullcontext()
-        context = open_direct_connection(database) if database is not None else nullcontext()
-        with lease, context as connection:
-            self._verify(connection)
+        with _direct_read(database, self.plan.factor_publication, scan=True) as (connection, proof):
+            self._verify(connection, proof)
             try:
                 if self.manifest["source_kind"] == "archived_parquet":
                     yield self._verified_archive
@@ -152,7 +210,7 @@ class DirectVerifiedDataset:
                             raise SnapshotIntegrityError("直接来源输出 schema 发生变化")
                         yield stream
             finally:
-                self._verify(connection)
+                self._verify(connection, proof)
 
     def iter_batches(self, *, columns, filters=(), batch_size=65_536):
         if self.manifest["temporal_source"]:
@@ -279,7 +337,7 @@ def _read_verified_descriptor(path, reference):
     return payload
 
 
-def verify_direct_source(payload, plan, *, connection=None):
+def verify_direct_source(payload, plan, *, connection=None, proof=None):
     if payload["admitted_plan_hash"] != plan.plan_hash:
         raise SnapshotIntegrityError("直接来源与准入计划身份不一致")
     if payload["source_kind"] == "archived_parquet":
@@ -293,7 +351,8 @@ def verify_direct_source(payload, plan, *, connection=None):
         raise SnapshotIntegrityError("直接来源类型不受支持")
     database = Path(payload["database"])
     if plan.factor_publication:
-        require_factor_publication_unchanged(plan.factor_publication, database, storage_table=plan.object_name)
+        require_factor_publication_unchanged(plan.factor_publication, database, storage_table=plan.object_name,
+                                             connection=connection, proof=proof)
     revision = probe_duckdb_source(database, allowed_root=database.parent,
                                   object_name=plan.object_name, source_id=plan.binding_id, connection=connection)
     if revision.to_dict() != payload["source_revision"]:
@@ -311,9 +370,8 @@ def resolve_direct_dataset(resolver, reference):
                          str(resolver.max_batch_bytes)))
     dataset = build() if session is None else session.resolve("direct_dataset", identity, build)
     database = descriptor.get("database")
-    lease = FactorReadLease(database) if dataset.plan.factor_publication else nullcontext()
-    with lease:
-        dataset._verify()
+    with _direct_read(database, dataset.plan.factor_publication, scan=False) as (connection, proof):
+        dataset._verify(connection, proof)
     return dataset
 
 

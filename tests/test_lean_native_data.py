@@ -183,3 +183,38 @@ def test_direct_fields_keep_row_order_and_reject_mixed_clocks():
         read_fields([first, observation(1, at=opening.replace(minute=31))], "statements")
     with pytest.raises(ValueError, match="绑定"):
         read_fields([first, observation(1, binding="other")], "statements")
+
+
+def test_daily_shutdown_releases_shared_history_and_market_anchor(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from research_pipeline.data_plane import direct_sources as direct
+    from research_pipeline.data_plane.verification_lifecycle import activate_artifact_verification
+    from research_pipeline.platform import lean_runtime
+    from research_pipeline.runtime.lean.native_data import _launcher_verification, _verification
+
+    events = []
+
+    @contextmanager
+    def connect(path):
+        events.append("open")
+        try:
+            yield object()
+        finally:
+            events.append("close")
+
+    monkeypatch.setattr(direct, "open_direct_connection", connect)
+    monkeypatch.setattr(lean_runtime, "register_pit_shutdown", lambda: None)
+    monkeypatch.setattr(lean_runtime, "_release_duckdb_module", lambda: events.append("release"))
+    root = str(tmp_path)
+    assert _verification(root).direct_reads is None
+    try:
+        for _ in range(2):
+            session = _launcher_verification(root)
+            with activate_artifact_verification(session):
+                with direct._direct_read(tmp_path / "market", False, scan=True):
+                    pass
+        assert events == ["open", "open", "close", "open", "close"]
+    finally:
+        lean_runtime._shutdown_readers()
+    assert session.direct_reads is None and session not in lean_runtime._open_readers
+    assert events[-2:] == ["close", "release"]

@@ -51,9 +51,9 @@ def test_delivered_window_facts_roundtrip_and_attach(kind, expected, tmp_path):
     batches = list(trace.wrap_input("bars", _source_iter).iter_batches(columns=["value"], batch_size=2))
     assert pa.Table.from_batches(batches)["value"].to_pylist() == expected
     facts = trace.core_time_facts()
-    assert facts["asset"].tolist() == ["A", "B"]
+    assert facts["asset"].to_pylist() == ["A", "B"]
     target = tmp_path / "core-facts.parquet"
-    pq.write_table(pa.Table.from_pandas(facts, preserve_index=False), target)
+    pq.write_table(facts, target)
     result = attach_core_time_facts_arrow(
         pa.Table.from_pydict({"asset": ["B", "A"], "value": [10, 11]}),
         pq.read_table(target),
@@ -62,12 +62,12 @@ def test_delivered_window_facts_roundtrip_and_attach(kind, expected, tmp_path):
     ).to_pandas()
     assert len(result) == 2
     if kind == "feature":
-        assert facts.iloc[0]["source_partition_ids"] == ["actual-content-id"]
-        assert facts.iloc[0]["max_source_observation_time"] == pd.Timestamp("2026-01-02T10:00:00+08:00")
+        assert facts["source_partition_ids"][0].as_py() == ["actual-content-id"]
+        assert facts["max_source_observation_time"][0].as_py() == pd.Timestamp("2026-01-02T10:00:00+08:00")
     else:
-        assert facts.iloc[0]["first_actual_observation_time"] == pd.Timestamp("2026-01-02T10:30:00+08:00")
-        assert facts.iloc[0]["last_actual_observation_time"] == pd.Timestamp("2026-01-02T10:30:00+08:00")
-        assert facts.iloc[0]["available_time"] == pd.Timestamp("2026-01-02T10:31:00+08:00")
+        assert facts["first_actual_observation_time"][0].as_py() == pd.Timestamp("2026-01-02T10:30:00+08:00")
+        assert facts["last_actual_observation_time"][0].as_py() == pd.Timestamp("2026-01-02T10:30:00+08:00")
+        assert facts["available_time"][0].as_py() == pd.Timestamp("2026-01-02T10:31:00+08:00")
 
 
 @pytest.mark.parametrize("kind", ["feature", "label"])
@@ -91,7 +91,7 @@ def test_only_yielded_batch_contributes_trace():
     next(reader)
     reader.close()
     facts = trace.core_time_facts()
-    assert facts.iloc[0]["max_source_observation_time"] == pd.Timestamp("2026-01-02T09:30:00+08:00")
+    assert facts["max_source_observation_time"][0].as_py() == pd.Timestamp("2026-01-02T09:30:00+08:00")
 
 
 def test_inherited_label_lineage_is_rejected_before_next_window():
@@ -111,6 +111,10 @@ def test_inherited_lineage_is_conservatively_merged_and_content_bound():
     next_trace = CausalReadTrace(trace.plan, trace.item, trace.lineage(),
                                 source_partition_identities={"bars": {"2026-01": ["actual-content-id"]}})
     assert next_trace.core_time_facts().equals(trace.core_time_facts())
+    missing = trace.lineage()
+    missing[0].pop("source_partition_ids")
+    with pytest.raises(CausalTimeContractError, match="来源内容身份"):
+        CausalReadTrace(trace.plan, trace.item, missing)
     with pytest.raises(CausalTimeContractError, match="内容身份"):
         CausalReadTrace(trace.plan, trace.item, trace.lineage(),
                         source_partition_identities={"bars": {"2026-01": ["different-content"]}})
@@ -153,3 +157,34 @@ def test_restricted_input_port_is_read_only_and_does_not_expose_paths():
     assert not hasattr(source, "path")
     with pytest.raises(AttributeError):
         source.port = "other"
+
+
+@pytest.mark.parametrize("kind", ["feature", "label"])
+def test_shared_clock_validated_once_and_matches_row_contract(kind, monkeypatch):
+    from research_pipeline.runtime import project_causal
+    from research_pipeline.platform.causal_time import (
+        validate_feature_time_facts, validate_label_time_facts,
+    )
+    trace = _trace(kind)
+    list(trace.wrap_input("bars", _source_iter).iter_batches())
+    checks = []
+    original = project_causal.validate_batch_time_facts
+
+    def check(common, **kwargs):
+        checks.append(common)
+        original(common, **kwargs)
+
+    monkeypatch.setattr(project_causal, "validate_batch_time_facts", check)
+    table = trace.core_time_facts()
+    assert len(table) == 2 and len(checks) == 1
+    validate = validate_feature_time_facts if kind == "feature" else validate_label_time_facts
+    validate(table.to_pandas())
+    invalid = dict(checks[0])
+    if kind == "feature":
+        invalid["max_source_available_time"] = invalid["decision_time"] + pd.Timedelta(1, "ns")
+    else:
+        invalid["first_actual_observation_time"] = invalid["decision_time"]
+    with pytest.raises(CausalTimeContractError):
+        original(invalid, is_feature=kind == "feature")
+    with pytest.raises(CausalTimeContractError):
+        validate(pd.DataFrame([invalid]))

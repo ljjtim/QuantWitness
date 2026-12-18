@@ -176,36 +176,24 @@ def _write_input_artifact(
     frame: pd.DataFrame,
     semantics_hash: str,
 ) -> None:
-    directory = root / table_name
-    directory.mkdir(parents=True)
-    frame.to_parquet(directory / "part-00000.parquet", index=False)
-    clean = frame.astype(object).where(pd.notna(frame), None)
-    records = clean.to_dict("records")
-    for row in records:
-        for key, value in tuple(row.items()):
-            if hasattr(value, "isoformat"):
-                row[key] = value.isoformat()
-            elif isinstance(value, np.generic):
-                row[key] = value.item()
-    metadata = {
-        "table_hashes": {table_name: typed_canonical_hash(records)},
-        "semantics_hash": semantics_hash,
-    }
-    (root / "artifact-metadata.json").write_text(
-        canonical_json(metadata), encoding="utf-8"
+    model_execution_module._write_artifact(
+        root, {table_name: frame}, status="ok", extra={"semantics_hash": semantics_hash},
     )
 
 
+def _seal_fixture(path):
+    """合成夹具指定行组或字段元数据后，按最终文件建立正式声明。"""
+    from research_pipeline.runtime.external_artifact import parquet_descriptor
 
-
-
-
-
-
-
-
-
-
+    target = path.parent.parent / "artifact-metadata.json"
+    name = path.parent.name
+    payload = json.loads(target.read_text("utf-8"))
+    payload.pop("artifact_hash")
+    items = [parquet_descriptor(path)]
+    payload["table_partitions"][name] = items
+    payload["table_hashes"][name] = typed_canonical_hash(items)
+    payload["artifact_hash"] = typed_canonical_hash(payload)
+    target.write_text(canonical_json(payload), encoding="utf-8")
 
 
 def _assert_consumed_series_rejects_variants(arguments, tmp_path, monkeypatch):

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import stage
 from dataclasses import replace
 from collections import OrderedDict
 from contextlib import nullcontext
 from types import SimpleNamespace
-import json
 from pathlib import Path
 
 import pandas as pd
@@ -20,6 +20,7 @@ from .project_causal import CausalReadTrace
 from .project_table_input import ProjectTableInput
 from .project_causal_minute import ProjectCausalMinuteInput
 from research_pipeline.extensions.project_bundle import _freeze_payload
+from research_pipeline.data_plane.direct_sources import DirectReadSession
 from research_pipeline.data_plane.verification_lifecycle import (
     RunScopedArtifactVerification,
     activate_artifact_verification,
@@ -31,6 +32,7 @@ class _CausalSourceVerification(RunScopedArtifactVerification):
 
     def __init__(self):
         super().__init__("causal-worker-session")
+        self.direct_reads = DirectReadSession()
         self._file_stats = {}
 
     def resolve(self, namespace, identity, verifier, *, descriptor=None):
@@ -108,6 +110,7 @@ class CausalArchiveReaders:
                 yield path, groups
 
     def close(self):
+        self.verification.direct_reads.close()
         for reader, _ in self._files.values():
             reader.close()
         self._files.clear()
@@ -117,7 +120,7 @@ class CausalArchiveReaders:
 def run_causal_entry(entry, context, inputs, output_root, causal_context, *, archive_readers=None):
     scope = (activate_artifact_verification(archive_readers.verification)
              if archive_readers is not None else nullcontext())
-    with scope:
+    with scope, (archive_readers.verification.direct_reads.work_item() if archive_readers else nullcontext()):
         return _run_causal_entry(entry, context, inputs, output_root, causal_context,
                                  archive_readers=archive_readers)
 
@@ -171,8 +174,12 @@ def _run_causal_entry(entry, context, inputs, output_root, causal_context, *, ar
                         plan=direct.plan, columns=columns, filters=filters, batch_size=batch_size,
                     )
                 elif direct.manifest.get("temporal_source"):
+                    cutoff = item.decision_time
+                    if direct.plan.factor_publication is not None and source.daily_time is not None:
+                        # DATE 列按冻结市场时区取决策日，精确开盘边界仍由交付轨迹裁剪。
+                        cutoff = cutoff.tz_convert(source.daily_time["timezone"]).date()
                     batches = direct.iter_batches_at(
-                        plan=direct.plan, consumer_time=item.decision_time,
+                        plan=direct.plan, consumer_time=cutoff,
                         columns=columns, filters=filters, batch_size=batch_size,
                     )
                 else:
@@ -201,18 +208,14 @@ def _run_causal_entry(entry, context, inputs, output_root, causal_context, *, ar
         restricted.append(state)
     worker_parameters = dict(context.parameters)
     worker_parameters["causal_plan"] = _freeze_payload(plan.to_dict())
-    result = entry(replace(context, parameters=worker_parameters), tuple(restricted), output_root)
+    with stage("compute"):
+        result = entry(replace(context, parameters=worker_parameters), tuple(restricted), output_root)
     for value in inputs:
         if isinstance(value, ProjectCausalMinuteInput):
             value.assert_complete()
-    facts = trace.core_time_facts()
-    # 时间字符串沿用原精度；来源列表保留对象引用，不经逐行JSON展开。
-    record_fields = facts.drop(columns=["source_partition_ids"], errors="ignore")
-    records = json.loads(record_fields.to_json(orient="records", date_format="iso", date_unit="ns"))
-    if "source_partition_ids" in facts:
-        for record, source_ids in zip(records, facts["source_partition_ids"]):
-            record["source_partition_ids"] = source_ids
-    return result, {"key_columns": list(plan.key_columns), "records": records,
+    with stage("facts"):
+        facts = trace.core_time_facts()
+    return result, {"key_columns": list(plan.key_columns), "table": facts,
                     "lineage": list(trace.lineage())}
 
 
@@ -221,7 +224,7 @@ def _direct_window_filters(dataset, source, item, source_timezone):
     from research_pipeline.data_plane import DatasetFilter
 
     field = dataset.schema.field(source.observation_column)
-    bounds = [item.window_start, item.window_end]
+    bounds = list(item.bounds(source.port))
     upper_operator = "le"
     if pa.types.is_date(field.type):
         timezone = source.daily_time["timezone"] if source.daily_time is not None else source_timezone

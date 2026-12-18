@@ -1,6 +1,7 @@
 """向量Feature与标量值等价，缺数值和结构缺项分别处理。"""
 import json
 import numpy as np
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -65,6 +66,9 @@ def test_vector_footer_names_required_and_streamed(tmp_path):
     path=tmp_path/'features/part-00000.parquet';table=pq.read_table(path);i=table.schema.get_field_index('value')
     field=table.schema.field(i).with_metadata({b'model_feature_value_names':json.dumps(['a','b']).encode()})
     table=table.cast(table.schema.set(i,field));pq.write_table(table,path)
+    with pytest.raises(ModelMainlineError, match="漂移"):
+        runtime._load_bounded_feature_context(tmp_path, PandasFrameBudget(128*1024**2))
+    _seal_fixture(path)
     (wide,names),_=runtime._load_bounded_feature_context(tmp_path,PandasFrameBudget(128*1024**2))
     assert len(wide)==6 and names==('a__w61','b__w61')
     assert wide.b__w61.isna().sum()==3

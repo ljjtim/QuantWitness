@@ -197,6 +197,12 @@ def test_pushdown_keeps_full_requested_file_verification_and_holdout_unopened(tm
     assert len(read_prediction_frame(context, request)) == 100
     manifest = next(item for item in bundle.tables if item.table_id == "predictions")
     excluded = directory / list(manifest.files)[1]
+    # 替换测试副本的目录项，避免改写只读硬链接指向的上游。
+    from research_pipeline.platform.immutable_files import unlink_readonly_file
+    replacement = tmp_path / "changed.parquet"
+    replacement.write_bytes(excluded.read_bytes())
+    unlink_readonly_file(excluded)
+    replacement.replace(excluded)
     with excluded.open("ab") as handle:
         handle.write(b"changed")
     with pytest.raises(ResultContractError, match="摘要|hash"):

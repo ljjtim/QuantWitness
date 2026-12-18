@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from test_walk_forward_model_mainline import _seal_fixture
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
@@ -59,6 +60,7 @@ def source(root, horizon, expanding, *, late_feature=False, evaluation_scope="fi
     label_path = next((root / "labels/labels").glob("*.parquet"))
     table = pq.ParquetFile(label_path).read()
     pq.write_table(table, label_path, row_group_size=2)
+    _seal_fixture(label_path)
     parameters = {
         **WINDOWS, "expanding": expanding, "horizon_sessions": horizon,
         "holdout_start": days[62].isoformat(), "target_field": "forward_return",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import record
 from dataclasses import InitVar, dataclass, field
 from datetime import datetime
 import hashlib
@@ -669,6 +670,7 @@ def _run_project_worker(
     except BaseException:
         task_path.unlink(missing_ok=True)
         raise
+    polling = time.perf_counter_ns()
     started = time.monotonic()
     failure = None
     exceeded: dict[str, dict[str, int]] = {}
@@ -740,6 +742,7 @@ def _run_project_worker(
             else:
                 cleanup_status = "session_active"
             task_path.unlink(missing_ok=True)
+    record("wait", polling)
     if failure is None and cleanup_status not in {"complete", "session_active"}:
         failure = "project_worker_cleanup_failed"
     if failure is not None:

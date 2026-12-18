@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from research_pipeline.platform.stage_timing import timed
 from datetime import datetime
 from contextlib import contextmanager
 import json
@@ -17,7 +18,6 @@ import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 from research_pipeline.platform import canonical_json, typed_canonical_hash
-from research_pipeline.platform.canonical import typed_canonical_hash_streamed
 from research_pipeline.research.modeling import (
     CandidateFitRejected,
     ModelMainlineError,
@@ -61,7 +61,8 @@ from .model_artifact_io import (
     _load_table,
     _optional_positive_int,
     _read_artifact_metadata,
-    _records,
+    _records as _records,
+    _verify_files,
     _sample_position_index,
     _search_from_payload,
     _search_manifest,
@@ -89,6 +90,46 @@ _MODEL_FEATURE_COLUMNS = (
     "entity_id", "observation_session", "observation_time", "available_time",
     "window_sessions", "feature_id", "value", "status", "lineage_hash",
 )
+
+
+def _holdout_time_index(labels, predictions, horizon):
+    """只对齐冻结样本的时钟。缺失标签不取消预测资格。"""
+    keys = ["entity_id", "observation_session"]
+    if predictions is None:
+        rows = labels
+        observed = rows.observation_session
+    else:
+        rows = predictions[keys + ["observation_time", "decision_time"]].merge(
+            labels.rename(columns={"decision_time": "label_decision_time"}),
+            on=keys, how="left", validate="one_to_one",
+        )
+        matched = rows.label_decision_time.notna()
+        if (rows.loc[matched, "decision_time"] != rows.loc[matched, "label_decision_time"]).any():
+            raise ModelMainlineError("预测资格与Label决策时点不一致")
+        observed = rows.observation_time
+    index = pd.DataFrame({
+        "sample_id": rows.entity_id.astype(str) + ":" + pd.to_datetime(
+            rows.observation_session).dt.strftime("%Y-%m-%d") + f":h{horizon}",
+        "observation_time": pd.to_datetime(observed, utc=True),
+        "decision_time": pd.to_datetime(rows.decision_time, utc=True),
+        "label_end_time": pd.to_datetime(rows.label_end_time, utc=True),
+        "label_available_time": pd.to_datetime(rows.available_time, utc=True),
+    })
+    if index.sample_id.duplicated().any():
+        raise ModelMainlineError("locked holdout sample_id 必须唯一")
+    return index
+
+
+def _holdout_end(index, start):
+    """暴露覆盖最后决策和经济结束日，标签确认时钟另行保留。"""
+    if index.empty or not {"decision_time", "label_end_time"} <= set(index):
+        raise ModelMainlineError("留出切分缺少暴露时间，请重新准入并切分")
+    decisions = pd.to_datetime(index.decision_time, utc=True)
+    if decisions.isna().any() or (decisions < start).any():
+        raise ModelMainlineError("留出决策时点缺失或早于留出边界")
+    ends = pd.to_datetime(index.label_end_time, utc=True)
+    last = max(decisions.max(), ends.max()) if ends.notna().any() else decisions.max()
+    return last.tz_convert(start.tz).date().isoformat()
 
 
 def execute_model_split_artifact(
@@ -157,6 +198,7 @@ def execute_model_split_artifact(
                 "entity_id",
                 "observation_session",
                 "decision_time",
+                "label_end_time",
                 "available_time",
                 "horizon_sessions",
             ),
@@ -169,25 +211,6 @@ def execute_model_split_artifact(
             raise ModelMainlineError("development/locked holdout 必须同时非空")
         if holdout_labels.duplicated(["entity_id", "observation_session"]).any():
             raise ModelMainlineError("locked holdout 的目标 horizon Label 不唯一")
-        holdout_index = pd.DataFrame(
-            {
-                "sample_id": (
-                    holdout_labels["entity_id"].astype(str)
-                    + ":"
-                    + pd.to_datetime(holdout_labels["observation_session"]).dt.strftime("%Y-%m-%d")
-                    + f":h{horizon_sessions}"
-                ),
-                "label_available_time": pd.to_datetime(
-                    holdout_labels["available_time"], utc=True, errors="raise",
-                ),
-                "observation_time": pd.to_datetime(
-                    holdout_labels["observation_session"], utc=True, errors="raise",
-                ),
-            }
-        )
-    frame_budget.reserve_frame(holdout_index, label="Walk-forward holdout index")
-    if holdout_index["sample_id"].duplicated().any():
-        raise ModelMainlineError("locked holdout sample_id 必须唯一")
     prediction_index = None
     locked_prediction_index = None
     if prediction_index_root is not None:
@@ -211,13 +234,10 @@ def execute_model_split_artifact(
                 raise ModelMainlineError("显式最终预测资格必须包含locked holdout")
             frame_budget.reserve_frame(locked_prediction_index, label="冻结holdout预测资格")
             prediction_index = prediction_index.loc[~locked].copy()
-            frame_budget.release_frame(holdout_index)
-            holdout_index = locked_prediction_index[["entity_id", "observation_session", "observation_time"]].copy()
-            holdout_index["sample_id"] = (holdout_index.entity_id.astype(str) + ":" + pd.to_datetime(holdout_index.observation_session).dt.strftime("%Y-%m-%d") + f":h{horizon_sessions}")
-            holdout_index["label_available_time"] = pd.NaT
-            holdout_index = holdout_index[["sample_id", "label_available_time", "observation_time"]]
-            frame_budget.reserve_frame(holdout_index, label="显式holdout索引")
         frame_budget.reserve_frame(prediction_index, label="显式预测资格")
+    if evaluation_scope == "final":
+        holdout_index = _holdout_time_index(holdout_labels, locked_prediction_index, horizon_sessions)
+    frame_budget.reserve_frame(holdout_index, label="Walk-forward holdout index")
     if step_len is not None:
         endpoint_source = development_labels if prediction_index is None else prediction_index
         targets = endpoint_source.loc[:, ["entity_id", "observation_session", "decision_time"]].copy()
@@ -333,9 +353,7 @@ def execute_model_split_artifact(
             "semantics_hash": feature_metadata.get("semantics_hash"),
             "holdout_start": holdout_start.isoformat(),
             "evaluation_scope": evaluation_scope,
-            "holdout_end": (None if holdout_index.empty else pd.to_datetime(
-                holdout_index["observation_time"], utc=True
-            ).max().date().isoformat()),
+            "holdout_end": None if evaluation_scope == "development" else _holdout_end(holdout_index, holdout_start),
             "fixed_clock": visible_at.isoformat(),
             "horizon_sessions": horizon_sessions,
             "target_field": target_field,
@@ -353,16 +371,17 @@ def _fold_frames(split_root, role, budget, *, metadata=None):
         ids = fold["validation_ids"] if role == "validation" else fold["test_ids"]
         declared_range = fold.get("validation_range" if role == "validation" else "test_range")
         explicit = "prediction_samples" in metadata.get("row_counts", {}) and metadata.get("explicit_prediction_index") and declared_range
-        frame = None if explicit else reader.samples(ids)
+        frame = None if explicit else reader.samples(ids, date_range=declared_range)
         if explicit:
             start, end = (pd.Timestamp(day).date() for day in declared_range)
             predicate = (ds.field("observation_date") >= pa.scalar(start)) & (ds.field("observation_date") <= pa.scalar(end))
-            frame = reader.table("prediction_samples", predicate=predicate)
+            frame = reader.table("prediction_samples", predicate=predicate, date_range=(start, end))
         elif "prediction_samples" in metadata.get("row_counts", {}) and not frame.empty:
             start, end = frame.observation_session.min(), frame.observation_session.max()
             budget.release_frame(frame)
             del frame
-            frame = reader.table("prediction_samples", predicate=(ds.field("observation_session") >= pa.scalar(start)) & (ds.field("observation_session") <= pa.scalar(end)))
+            frame = reader.table("prediction_samples", date_range=(start, end), date_column="observation_session",
+                                 predicate=(ds.field("observation_session") >= pa.scalar(start)) & (ds.field("observation_session") <= pa.scalar(end)))
         budget.release_frame(frame)
         if explicit:
             frame["evaluation_eligible"] = frame.sample_id.isin(ids)
@@ -707,6 +726,8 @@ def execute_model_locked_holdout_artifact(
     holdout_index, _ = _load_table(
         split_root, "holdout_index", frame_budget=frame_budget,
     )
+    if split_metadata["holdout_end"] != _holdout_end(holdout_index, pd.Timestamp(split_metadata["holdout_start"])):
+        raise ModelMainlineError("留出暴露结束日期与冻结样本不一致")
     selection_table, selection_metadata = _load_table(
         selection_root, "selection", frame_budget=frame_budget,
     )
@@ -904,6 +925,7 @@ def _replay_ledger(manifest: object, models: pd.DataFrame, aggregate: pd.DataFra
     return ledger
 
 
+@timed("buckets")
 def _load_bounded_feature_context(root, budget, *, scratch_root=None):
     """完整校验长表并按证券有界归组，常驻内存只保留宽上下文。"""
     from .model_feature_stream import compact_feature_context
@@ -938,6 +960,9 @@ def _load_label_slice(
     metadata = _read_artifact_metadata(root, require_model_contract=False)
     try:
         dataset = ds.dataset([str(path) for path in paths], format="parquet")
+        selected = {Path(fragment.path) for fragment in dataset.get_fragments()
+                    if fragment.split_by_row_group(filter=predicate)}
+        _verify_files(paths, "labels", metadata, selected=selected)
         frame = frame_budget.collect_arrow_batches(
             dataset.to_batches(
                 columns=list(columns),
@@ -999,22 +1024,10 @@ def _iter_table_frames(
 ) -> Iterable[pd.DataFrame]:
     paths = _table_paths(root, name)
     metadata = _read_artifact_metadata(root)
-    from .logical_table_verification import has_verified_table_records
-    verified = has_verified_table_records(root, name, metadata)
-    mode = metadata.get("table_hash_modes", {}).get(name)
-    if mode != "partition-records-v1":
-        frame, _ = _load_table(root, name, frame_budget=frame_budget)
-        if fold_role is None or set(frame["fold_role"].astype(str)) == {fold_role}:
-            yield frame
-        frame_budget.release_frame(frame)
-        return
     descriptors = metadata["table_partitions"][name]
-    if [item["path"] for item in descriptors] != [path.name for path in paths]:
-        raise ModelMainlineError(f"模型 Runtime 输入分区发生漂移: {name}")
-    if typed_canonical_hash([item["records_hash"] for item in descriptors]) != metadata["table_hashes"][name]:
-        raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}")
-    if sum(item["row_count"] for item in descriptors) != metadata["row_counts"][name]:
-        raise ModelMainlineError(f"模型 Runtime 输入表行数发生漂移: {name}")
+    selected = {path for path, item in zip(paths, descriptors)
+                if fold_role is None or item.get("fold_role") == fold_role}
+    _verify_files(paths, name, metadata, selected=selected)
     try:
         for path, descriptor in zip(paths, descriptors):
             if fold_role is not None and descriptor.get("fold_role") != fold_role:
@@ -1024,8 +1037,6 @@ def _iter_table_frames(
                 label=f"模型分区 {name}/{path.name}",
             )
             try:
-                if not verified and typed_canonical_hash_streamed(_records(frame)) != descriptor["records_hash"]:
-                    raise ModelMainlineError(f"模型 Runtime 输入表发生漂移: {name}/{path.name}")
                 if len(frame) != descriptor["row_count"]:
                     raise ModelMainlineError(f"模型 Runtime 输入表行数发生漂移: {name}/{path.name}")
                 for field in ("fold_id", "fold_role"):

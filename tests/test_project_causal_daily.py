@@ -1,8 +1,8 @@
 """日频日期绑定、可见边界及模型交接验收，不连接数据库。"""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date
-import json
 from types import SimpleNamespace
 
 import pandas as pd
@@ -10,7 +10,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from research_pipeline.data_plane.query_ir import DateRangeV1
+from research_pipeline.data_plane.query_ir import DateRangeV1, QueryPurpose
+from research_pipeline.data_plane.temporal import (
+    EffectiveIntervalSelector, RevisionSelector, SelectionClock, VisibilityFilter,
+)
+from research_pipeline.extensions.project_bundle import ExtensionError, _freeze_payload
 from research_pipeline.research.dataframe_budget import PandasFrameBudget
 from research_pipeline.packages.models import ResearchPackageError
 from research_pipeline.packages.project_causal_admission import validate_project_causal_admitted_sources
@@ -58,7 +62,7 @@ def test_next_actual_session_open_controls_delivery(decision, expected):
     output = pa.Table.from_batches(list(trace.wrap_input("bars", _iter).iter_batches()))
     assert output["value"].to_pylist() == expected
     assert pa.types.is_date32(output.schema.field("date").type)
-    facts = trace.core_time_facts()
+    facts = trace.core_time_facts().to_pandas()
     assert (facts.max_source_available_time <= pd.Timestamp(decision)).all()
     assert parse_causal_plan(plan.to_dict()) == plan
 
@@ -91,14 +95,14 @@ def test_daily_schedule_keeps_original_keys_windows_and_visibility(kind):
         values = pa.Table.from_batches(list(trace.wrap_input("bars", _iter).iter_batches()))
         assert values["value"].to_pylist() == ([4., 5.] if kind == "feature" else [8., 9.])
         if kind == "label":
-            assert trace.core_time_facts().available_time.iloc[0] == pd.Timestamp("2024-01-10T09:30:00+08:00")
+            assert trace.core_time_facts().to_pandas().available_time.iloc[0] == pd.Timestamp("2024-01-10T09:30:00+08:00")
 
 
 def test_label_matures_at_next_session_after_last_observation():
     plan = parse_causal_plan(_daily("label"))
     trace = CausalReadTrace(plan, plan.work_items[0])
     assert pa.Table.from_batches(list(trace.wrap_input("bars", _iter).iter_batches()))["value"].to_pylist() == [8., 9.]
-    assert trace.core_time_facts().available_time.iloc[0] == pd.Timestamp("2024-01-10T09:30:00+08:00")
+    assert trace.core_time_facts().to_pandas().available_time.iloc[0] == pd.Timestamp("2024-01-10T09:30:00+08:00")
 
 
 @pytest.mark.parametrize("timezone,warmup,reason", [("UTC", 0, "Asia/Shanghai"), ("Asia/Shanghai", 1, "静态证券")])
@@ -150,19 +154,61 @@ def test_daily_schedule_separates_history_eligibility_and_mature_labels():
                 freeze_schedule(plan, sources)
 
 
-def test_direct_schedule_requires_original_source(tmp_path):
-    from research_pipeline.application.daily_schedule import verify_schedule_sources
-    from research_pipeline.application.research_plan import _database_fingerprint
+def test_direct_schedule_requires_original_source(tmp_path, monkeypatch):
+    from research_pipeline.application.daily_schedule import bind_daily_schedules, verify_schedule_sources
+    from research_pipeline.data_plane import direct_sources
 
     path = tmp_path / "source"
     path.write_bytes(b"one")
-    facts = {"database": str(path), **_database_fingerprint(path)}
-    node = SimpleNamespace(parameters={"causal_plan": {"source_files": {"source": facts}}})
+    plan = _daily()
+    del plan["work_items"]
+    plan["key_columns"] = ["entity_id", "observation_session", "window_sessions", "feature_id"]
+    plan["daily_schedule"] = {
+        "first_observation": "2024-01-04", "last_observation": "2024-01-05",
+        "membership_request_id": "prices", "start_offset": 0, "end_offset": 0,
+        "start_time": "15:00:00", "end_time": "15:00:00",
+        "constant_axes": {"window_sessions": [1], "feature_id": ["value"]},
+        "key_order": [0, 1, 2, 3],
+    }
     args = SimpleNamespace(data_db=path, source_db=())
-    verify_schedule_sources(SimpleNamespace(nodes=(node,)), args)
+    source = replace(_daily_admitted(), source_profile="source", instrument_field="value")
+    keys = pa.table({"date": [date(2024, 1, 4), date(2024, 1, 5)], "value": ["A", "B"]})
+    monkeypatch.setattr(direct_sources, "no_spill_budget", lambda b, e: (b, e))
+    monkeypatch.setattr(direct_sources, "open_projected_stream",
+                        lambda *a, **kw: nullcontext(keys.select(kw["columns"]).to_batches()))
+
+    def bind(admitted):
+        return bind_daily_schedules(
+            _recipe(plan), {"prices": admitted}, {"prices": SimpleNamespace(memory_bytes=65536)},
+            {"prices": None}, archive=None, args=args,
+        )
+
+    original = bind(source)["project"].parameters["causal_plan"]
+    bars = plan["sources"][0]
+    plan["sources"].insert(0, {**bars, "request_id": "status", "port": "st",
+                               "daily_time": {**bars["daily_time"], "rule": "business_effective_date"}})
+    plan["daily_schedule"]["source_windows"] = {"st": {
+        "start_offset": 0, "end_offset": 0, "start_time": "00:00:00", "end_time": "00:00:00"}}
+    node = bind(source)["project"]
+    plan["sources"].reverse()
+    reversed_plan = bind(source)["project"].parameters["causal_plan"]
+    assert node.parameters["causal_plan"]["work_items"] == reversed_plan["work_items"]
+    assert original["entity_pools"] == reversed_plan["entity_pools"]
+    recipe = SimpleNamespace(nodes=(node,))
+    frozen = _freeze_payload(node.parameters)["causal_plan"]
+    assert [item.key_rows[0][0] for item in parse_causal_plan(frozen).work_items] == ["A", "B"]
+    verify_schedule_sources(recipe, args)
+    with pytest.raises(ValueError, match="排程键"):
+        bind(_published())
     path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="重新准入"):
-        verify_schedule_sources(SimpleNamespace(nodes=(node,)), args)
+        verify_schedule_sources(recipe, args)
+
+
+@pytest.mark.parametrize("field", ["database", "path", "Database", "PATH"])
+def test_project_parameters_cannot_supply_storage_fields(field):
+    with pytest.raises(ExtensionError, match=field):
+        _freeze_payload({"design": [{"source_files": {"source": {field: "arbitrary"}}}]})
 
 
 @pytest.mark.parametrize("sessions", [
@@ -211,6 +257,59 @@ def _daily_admitted():
                    daily_availability_policy_ref="available.daily.v1", daily_availability_rule="next_session_open")
 
 
+def _published():
+    base = _daily_admitted()
+    query = replace(base.query, dataset_id="factor.fixture.daily", as_of="2024-01-10")
+    temporal = replace(base.temporal_selection, selection_clock=SelectionClock("consumer_decision_time"),
+                       source_timezone=None, visibility_filter=VisibilityFilter("date", False))
+    return replace(base, query=query, temporal_selection=temporal, source_profile="factor",
+                   factor_publication=SimpleNamespace(storage_map={"prices": object()}))
+
+
+@pytest.mark.parametrize("clock,expected", [("09:29:59", [4.]), ("09:30:00", [4., 5.])])
+def test_published_feature_rejects_future_observations(clock, expected):
+    declaration = _daily(decision=f"2024-01-08T{clock}+08:00")
+    validate_project_causal_admitted_sources(_recipe(declaration), {"prices": _published()})
+    plan = parse_causal_plan(declaration)
+    for future in (8., 1e12):
+        def batches(*, columns, partition_ids, batch_size):
+            table = pa.table({"date": [date(2024, 1, d) for d in (4, 5, 8, 9)],
+                              "value": [4., 5., future, -future]})
+            yield "2024-01", table.select(columns).to_batches()[0]
+
+        trace = CausalReadTrace(plan, plan.work_items[0])
+        result = pa.Table.from_batches(list(trace.wrap_input("bars", batches).iter_batches()))
+        assert result["value"].to_pylist() == expected
+        assert all(day < date(2024, 1, 8) for day in result["date"].to_pylist())
+
+
+def test_published_feature_requires_exclusive_visibility_and_original_policy():
+    source = _published()
+    decision = "2024-01-10T09:30:00+08:00"
+    for mutation in (
+        replace(source, daily_availability_policy_ref=None, daily_availability_rule=None),
+        replace(source, query=replace(source.query, purpose=QueryPurpose.AUDIT)),
+        replace(source, query=replace(source.query, limit=1)),
+        replace(source, query=replace(source.query, as_of="2024-01-09")),
+        replace(source, query=replace(source.query, as_of=None)),
+        source.bind_consumer_time(date(2024, 1, 9)),
+        *(replace(source, temporal_selection=replace(source.temporal_selection, **overrides)) for overrides in (
+            {"visibility_filter": None}, {"visibility_filter": VisibilityFilter("date", True)},
+            {"selection_clock": SelectionClock("consumer_observation_time")},
+            {"revision_selector": RevisionSelector(("date",), ("value",))},
+            {"effective_interval_selector": EffectiveIntervalSelector(("value",), "date", "value", True, False)},
+        )),
+    ):
+        with pytest.raises(ResearchPackageError):
+            validate_project_causal_admitted_sources(_recipe(_daily(decision=decision)), {"prices": mutation})
+    with pytest.raises(ResearchPackageError, match="Feature"):
+        validate_project_causal_admitted_sources(_recipe(_daily("label")), {"prices": source})
+    declaration = _daily()
+    declaration["sources"][0]["daily_time"]["rule"] = "business_effective_date"
+    with pytest.raises(ResearchPackageError):
+        validate_project_causal_admitted_sources(_recipe(declaration), {"prices": source})
+
+
 def test_daily_admission_requires_catalog_rule_and_calendar_closure():
     declaration = _daily()
     admitted = _daily_admitted()
@@ -235,7 +334,7 @@ def test_daily_causal_metadata_and_label_physical_boundaries(tmp_path):
     for index, day in enumerate((8, 9)):
         target = root / str(index) / "labels"
         target.mkdir(parents=True)
-        pd.DataFrame({"label_end_time": [pd.Timestamp(f"2024-01-{day:02d}T15:00:00+08:00")],
+        pd.DataFrame({"label_end_time": [pd.Timestamp(f"2024-01-{day:02d}T15:00:00+08:00").tz_convert("UTC")],
                       "horizon_sessions": [1], "label_value": [0.01 * index]}).to_parquet(target / "data.parquet", index=False)
         commits.append(SimpleNamespace(semantic_hash=str(index), files=("labels/data.parquet",)))
     external = SimpleNamespace(objects_root=root, verify=lambda identity: None)
@@ -283,9 +382,9 @@ def test_runtime_attaches_json_date_keys_to_arrow_date_output(tmp_path, monkeypa
     identities = {"bars": {"2024-01": ["frozen-input"]}}
     trace = CausalReadTrace(plan, plan.work_items[0], source_partition_identities=identities)
     list(trace.wrap_input("bars", _iter).iter_batches())
-    facts = json.loads(trace.core_time_facts().to_json(orient="records", date_format="iso"))
+    facts = trace.core_time_facts()
     if shape == "daily":
-        assert facts[0]["observation_session"] == "2024-01-08"
+        assert facts["observation_session"][0].as_py() == date(2024, 1, 8)
 
     output = {"entity_id": ["A"], "observation_session": [date(2024, 1, 8)], "value": [0.02]}
     if kind == "feature":
@@ -300,7 +399,7 @@ def test_runtime_attaches_json_date_keys_to_arrow_date_output(tmp_path, monkeypa
         assert pa.types.is_date32(pq.ParquetFile(output_path).schema_arrow.field("observation_session").type)
     artifact_type = "research.feature-set.v1" if kind == "feature" else "research.label.v1"
     worker_result = SimpleNamespace(
-        causal_facts={"key_columns": list(plan.key_columns), "records": facts, "lineage": trace.lineage()},
+        causal_facts={"key_columns": list(plan.key_columns), "table": facts, "lineage": trace.lineage()},
         outputs=(SimpleNamespace(path=output_path, port=plan.output_port, artifact_type=artifact_type),), state=None,
         process_cleanup_status="complete",
     )
@@ -481,7 +580,7 @@ def test_raw_minute_public_daily_output_reaches_model_loader(tmp_path, monkeypat
     assert len(list((root / name).glob("*.parquet"))) == 2
     assert metadata["semantics_hash"] == "a" * 64
     assert metadata["causal_plan"] == plan.to_dict()
-    assert metadata["table_hash_modes"][name] == "partition-records-v1"
+    assert metadata["table_hash_modes"][name] == "parquet-files-v1"
     assert metadata["row_counts"][name] == 2
     assert str(frame.decision_time.dtype).endswith(", UTC]")
     assert all(pa.types.is_date(pq.ParquetFile(root / path).schema_arrow.field("observation_session").type)
@@ -552,4 +651,108 @@ def test_repeated_dates_preserve_row_order_and_full_time_lineage(kind, rule, bat
         results.append((delivered, trace.lineage(), trace.core_time_facts()))
     assert results[0][0].equals(results[1][0])
     assert results[0][1] == results[1][1]
-    pd.testing.assert_frame_equal(results[0][2], results[1][2])
+    assert results[0][2].equals(results[1][2])
+
+
+def test_mixed_windows_physical_pushdown_and_exact_delivery(tmp_path):
+    from research_pipeline.platform.daily_schedule import freeze_schedule
+    from research_pipeline.runtime.project_causal_worker import _source_window_row_groups
+
+    plan = _daily()
+    del plan["work_items"]
+    days = pd.bdate_range("2024-01-02", periods=63).strftime("%Y-%m-%d").tolist()
+    base = plan["sources"][0]
+    clocks = dict(st="business_effective_date", bars="next_session_open",
+                  factor="next_session_open", opening="session_open")
+    plan["sources"] = [{**base, "request_id": k, "port": k,
+                        "daily_time": {**base["daily_time"], "sessions": days, "rule": v}}
+                       for k, v in clocks.items()]
+    plan["key_columns"] = ["entity_id", "observation_session", "window_sessions", "feature_id"]
+    windows = {"st": dict(start_offset=0, end_offset=0, start_time="00:00:00"),
+               "factor": dict(start_offset=0, end_offset=0),
+               "opening": dict(start_offset=1, end_offset=1, start_time="09:30:00", end_time="09:30:00")}
+    plan["daily_schedule"] = dict(first_observation=days[60], last_observation=days[60],
+        membership_request_id="bars", start_offset=-60, end_offset=0, source_windows=windows,
+        start_time="15:00:00", end_time="15:00:00", key_order=[0, 1, 2, 3],
+        constant_axes=dict(window_sessions=[61], feature_id=["x"]))
+    members = {"bars": {days[60]: {"A"}, days[61]: {"B"}}}
+    parsed = parse_causal_plan(freeze_schedule(plan, members))
+    item = parsed.work_items[0]
+    assert item.key_rows[0][0] == "A"
+    assert parse_causal_plan(parsed.to_dict()) == parsed
+    table = pa.table({"date": [date.fromisoformat(day) for day in days], "value": range(len(days))})
+    pq.write_table(table, tmp_path / "days", row_group_size=1)
+    trace = CausalReadTrace(parsed, item)
+    with pq.ParquetFile(tmp_path / "days") as parquet:
+        for source in parsed.sources:
+            port = source.port
+            expected = list(range(61)) if port == "bars" else [61 if port == "opening" else 60]
+            groups = _source_window_row_groups(parquet, source, item.source_partitions[port], None, item)
+            assert groups == expected
+            assert sum(len(b) for b in parquet.iter_batches(row_groups=groups)) == len(expected)
+
+            def unfiltered(*, columns, partition_ids, batch_size):
+                for i, day in enumerate(days[:-1]):
+                    if day[:7] in partition_ids:
+                        yield day[:7], table.slice(i, 1).to_batches()[0]
+
+            batches = list(trace.wrap_input(port, unfiltered).iter_batches())
+            assert pa.Table.from_batches(batches)["value"].to_pylist() == expected
+    for port, end in [("unknown", 0), ("st", 2), ("opening", 1), ("factor", 1)]:
+        bad = dict(start_offset=0, end_offset=end, start_time="00:00:00",
+                   end_time="09:30:00" if port == "factor" else "15:00:00")
+        plan["daily_schedule"]["source_windows"] = {**windows, port: bad}
+        with pytest.raises(CausalTimeContractError):
+            freeze_schedule(plan, members)
+
+
+def test_scheduled_publications_freeze_natural_days_and_reject_key_or_label(tmp_path):
+    from research_pipeline.platform.daily_schedule import PUBLICATION, freeze_schedule
+    from research_pipeline.runtime.project_causal_worker import _direct_window_filters, _source_window_row_groups
+
+    plan = _daily()
+    del plan["work_items"]
+    days = ["2024-09-27", "2024-09-30", "2024-10-08", "2024-10-09"]
+    bars = plan["sources"][0]
+    bars["daily_time"]["sessions"] = days
+    plan["sources"].append(dict(bars, request_id="events", port="events",
+                                daily_time=dict(bars["daily_time"], rule=PUBLICATION)))
+    plan["key_columns"] = ["entity_id", "observation_session", "window_sessions", "feature_id"]
+    rule = plan["daily_schedule"] = dict(
+        first_observation=days[1], last_observation=days[1], membership_request_id="prices",
+        start_offset=0, end_offset=0, start_time="15:00:00", end_time="15:00:00",
+        key_order=[0, 1, 2, 3], constant_axes=dict(window_sessions=[1], feature_id=["x"]),
+        source_windows={"events": {"publication_start": "2024-09-28"}})
+    members = {"prices": {days[1]: {"A"}}}
+    parsed = parse_causal_plan(freeze_schedule(plan, members))
+    item = parsed.work_items[0]
+    assert item.source_partitions["events"] == ("2024-09", "2024-10")
+    source = next(s for s in parsed.sources if s.port == "events")
+    dates = [date(2024, 9, 27), date(2024, 9, 28), date(2024, 10, 6), date(2024, 10, 7), date(2024, 10, 8)]
+    table = pa.table({"date": dates, "value": list(range(len(dates)))})
+    filters = _direct_window_filters(table, source, item, None)
+    assert [f.value for f in filters] == [dates[1], dates[3]]
+    pq.write_table(table, tmp_path / "events", row_group_size=1)
+    with pq.ParquetFile(tmp_path / "events") as parquet:
+        assert _source_window_row_groups(parquet, source, item.source_partitions["events"], None, item) == [1, 2, 3]
+
+    def batches(**kwargs):
+        for i, day in enumerate(dates):
+            yield day.isoformat()[:7], table.slice(i, 1).to_batches()[0]
+
+    trace = CausalReadTrace(parsed, item)
+    delivered = list(trace.wrap_input("events", batches).iter_batches())
+    assert pa.Table.from_batches(delivered)["value"].to_pylist() == [1, 2, 3]
+    assert trace.core_time_facts()["max_source_available_time"][0].as_py() == pd.Timestamp("2024-10-08T09:30:00+08:00")
+    for clock in ("09:30:00", "15:00:00"):
+        later = replace(item, decision_time=pd.Timestamp(f"2024-10-08T{clock}+08:00"),
+                        window_end=pd.Timestamp("2024-10-08T09:30:00+08:00"), source_windows={})
+        trace = CausalReadTrace(parsed, later)
+        same_day = list(trace.wrap_input("events", batches).iter_batches())
+        assert pa.Table.from_batches(same_day)["value"].to_pylist() == [1, 2, 3]
+    for change in (dict(membership_request_id="events"), dict(presence_request_id="events"),
+                   dict(source_windows={}), dict(source_windows={"events": {"publication_start": days[2]}})):
+        with pytest.raises(CausalTimeContractError):
+            freeze_schedule(dict(plan, daily_schedule=dict(rule, **change)), members)
+    with pytest.raises(CausalTimeContractError, match="公告"):
+        freeze_schedule(dict(plan, kind="label", daily_schedule=dict(rule, start_offset=1, end_offset=1)), members)

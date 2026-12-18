@@ -152,7 +152,7 @@ Catalog 规则为 `next_session_open` 时才准入。项目日频算法必须消
 
 ### 日频因果排程
 
-使用中国市场日线及 `next_session_open` 的项目 Feature 或 Label，可在 `causal_plan` 中用 `daily_schedule` 代替逐日 `work_items`。沿用来源 `daily_time.sessions` 的交易日历，观察日后的首个交易日 09:30 为决策时点。示例中的观察日收盘值在下一个交易日开盘可见。
+中国市场日频项目 Feature 或 Label，可在 `causal_plan` 中用 `daily_schedule` 代替逐日 `work_items`。沿用来源 `daily_time.sessions` 的交易日历，观察日后的首个交易日 09:30 为决策时点。示例中的观察日收盘值在下一个交易日开盘可见。
 
 ```yaml
 daily_schedule:
@@ -168,6 +168,18 @@ daily_schedule:
 ```
 
 行键按 `entity_id`、`observation_session`、常量轴排列，日期键取决策日。窗口偏移按交易日计，0 为观察日。标签窗口从决策时点或之后开始，并在决策时点之后结束。日历须覆盖观察区间、窗口和所需后继交易日。
+
+同一冻结日历可混用 `next_session_open`（收盘观测，次日开盘可见）、`business_effective_date`（业务日零点）及 `session_open`（当日 09:30）。可在 `daily_schedule` 中按输入端口覆盖交易日偏移，例如行情预热 60 日，而因子只读观察日，ST 只读观察日零点。
+
+```yaml
+source_windows:
+  factor: {start_offset: 0, end_offset: 0}
+  st: {start_offset: 0, end_offset: 0, start_time: '00:00:00', end_time: '00:00:00'}
+```
+
+普通覆盖项必须声明两个偏移，省略的时刻继承全局值。未列出的端口使用全局窗口。各端口独立冻结起止时刻及月份，QueryIR 须覆盖对应范围。特征不能越过决策时刻，次日开盘可见的来源专属窗口最晚取观察日。读取后仍按实际可见时间裁剪。证券键不得使用发布因子。
+
+Feature 的非名单端口可绑定事件时钟 `next_session_open_following_publication_date`。该端口单独声明 `source_windows: {events: {publication_start: '2023-01-01'}}`，起点为冻结日历范围内、不晚于首次观察的自然日。每次取从该日起至决策前一自然日的完整公告流，包含周末、节假日，按冻结日历在严格晚于公告日的首个交易日 09:30 可见。QueryIR 须覆盖完整窗口，不设 limit。公告不能提供名单、行存在键或标签。直读和归档使用相同的来源月份和实际交付时间校验。
 
 动态股票池使用 `membership_request_id` 替换 `instruments`。请求应提供历次完整成分快照，展开时取观察日当天或之前最近一次快照。成分和可选的 `presence_request_id` 都须为已准入、未截行、次日开盘可见的日频 FEATURE 请求，公开投影含日期和证券列。`presence_request_id` 必须来自本特征节点的输入，仅按行是否存在裁剪物理上下文。
 

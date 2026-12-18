@@ -47,7 +47,7 @@ def test_date_rules_deliver_only_visible_rows(rule, decision, expected):
     table = pa.Table.from_batches(batches)
     assert table["value"].to_pylist() == expected
     assert pa.types.is_date32(table.schema.field("date").type)
-    facts = trace.core_time_facts()
+    facts = trace.core_time_facts().to_pandas()
     assert (facts.max_source_available_time <= pd.Timestamp(decision)).all()
     assert parse_causal_plan(plan.to_dict()) == plan
     observed, visible = daily_source_times(table["date"].to_pandas(), plan.sources[0].daily_time)
@@ -211,7 +211,7 @@ def test_label_uses_strictly_future_date_observations(rule, visible):
     trace = CausalReadTrace(plan, plan.work_items[0])
     table = pa.Table.from_batches(list(trace.wrap_input("bars", _iter).iter_batches()))
     assert table["value"].to_pylist() == [9.]
-    assert trace.core_time_facts().available_time.iloc[0] == pd.Timestamp(visible)
+    assert trace.core_time_facts().to_pandas().available_time.iloc[0] == pd.Timestamp(visible)
     _, available = daily_source_times(table["date"].to_pandas(), plan.sources[0].daily_time)
     assert available.iloc[0] == pd.Timestamp(visible)
     assert available.iloc[0] > plan.work_items[0].decision_time
@@ -230,7 +230,7 @@ def test_opening_state_does_not_advance_same_date_daily_close():
     history_rows = pa.Table.from_batches(list(trace.wrap_input("history", _iter).iter_batches()))
     assert opening["value"].to_pylist() == [4., 5., 8.]
     assert history_rows["value"].to_pylist() == [4., 5.]
-    assert trace.core_time_facts().max_source_observation_time.iloc[0] == pd.Timestamp("2024-01-08T09:30:00+08:00")
+    assert trace.core_time_facts().to_pandas().max_source_observation_time.iloc[0] == pd.Timestamp("2024-01-08T09:30:00+08:00")
 
 
 def test_delivered_date_lineage_aggregates_actual_filtered_rows():

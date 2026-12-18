@@ -49,6 +49,10 @@ def test_node_identity_is_order_stable_and_handoff_sensitive() -> None:
         implementation_digest="c" * 64,
     )
 
+    from dataclasses import replace
+    with pytest.raises(RuntimeIntegrityError, match="版本不受支持"):
+        replace(profile, contract_version="research-cache-compatibility-v1")
+
     def identity(
         policy: dict[str, object],
         *,

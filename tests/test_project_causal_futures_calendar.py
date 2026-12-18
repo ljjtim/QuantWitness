@@ -251,23 +251,26 @@ def test_worker_rejects_scope_changed_independently_of_frozen_node(tmp_path):
 def test_worker_rechecks_actual_calendar_and_does_not_read_rule_tables(tmp_path, monkeypatch):
     scope = _scope(tmp_path)
     descriptor, _, _, _ = _descriptor(tmp_path, scope, _recipe(scope.reference))
-    import research_pipeline.domain.minute_scope_input as codec
-    original = codec._rows
+    from research_pipeline.domain.minute_rule_snapshots import MinuteRuleSnapshotError
+
+    # 日历策略和其他表的解码入口不同，统一观察实际打开的文件。
+    original = pq.ParquetFile
     read = []
 
-    def record(directory, filename):
-        read.append(filename)
-        yield from original(directory, filename)
+    def record(path, *args, **kwargs):
+        read.append(path.name)
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(codec, "_rows", record)
-    _load_input(descriptor, attempt_root=tmp_path, run_id="run", attempt_id="attempt", expected_minute_scope=scope.reference)
+    with monkeypatch.context() as patch:
+        patch.setattr(pq, "ParquetFile", record)
+        _load_input(descriptor, attempt_root=tmp_path, run_id="run", attempt_id="attempt", expected_minute_scope=scope.reference)
     assert set(read) == {"instruments.parquet", "segments.parquet", "policies.parquet"}
     path = tmp_path / "minute-scopes/market/policies.parquet"
     table = pq.ParquetFile(path).read()
     rows = table.to_pylist()
     rows[0]["available_at"] = "2025-11-05T00:00:00+08:00"
     pq.write_table(pa.Table.from_pylist(rows, schema=table.schema), path)
-    with pytest.raises(SessionCalendarError, match="hash 不一致"):
+    with pytest.raises(MinuteRuleSnapshotError, match="冻结分钟输入日历文件摘要不一致"):
         _load_input(descriptor, attempt_root=tmp_path, run_id="run", attempt_id="attempt", expected_minute_scope=scope.reference)
 
 
